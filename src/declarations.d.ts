@@ -21,6 +21,7 @@ declare namespace chrome {
         export function remove(permissions: { origins?: string[], permissions?: string[] }, callback?: (removed: boolean) => void): Promise<boolean>;
     }
     export namespace runtime {
+        export function getURL(path: string): string;
         export const lastError: { message?: string } | undefined;
     }
 }

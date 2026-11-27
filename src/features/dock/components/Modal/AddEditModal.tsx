@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useId, useRef } from 'react';
 import { DockItem } from '@/shared/types';
 import { fetchAndProcessIcon, generateTextIcon } from '@/features/dock/utils/iconFetcher';
 import { compressIcon } from '@/features/theme/utils/imageCompression';
@@ -28,6 +28,7 @@ export const AddEditModal: React.FC<AddEditModalProps> = ({
   onBatchImport,
 }) => {
   const { t } = useLanguage();
+  const formId = useId();
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
   const [icon, setIcon] = useState('');
@@ -217,15 +218,14 @@ export const AddEditModal: React.FC<AddEditModalProps> = ({
       hideHeader={hideHeader}
       className={styles.container}
     >
-      <div className={styles.header}>
-        <span>{item ? t.modal.edit : t.modal.addNew}</span>
-      </div>
+      <h2 className={styles.header}>{item ? t.modal.edit : t.modal.addNew}</h2>
       <div className={styles.divider} />
 
       {!item || item.type === 'app' ? (
         <div className={styles.formGroup}>
-          <label className={styles.label}>{t.modal.address}</label>
+          <label className={styles.label} htmlFor={`${formId}-address`}>{t.modal.address}</label>
           <input
+            id={`${formId}-address`}
             type="text"
             className={styles.input}
             value={url}
@@ -236,8 +236,9 @@ export const AddEditModal: React.FC<AddEditModalProps> = ({
       ) : null}
 
       <div className={styles.formGroup}>
-        <label className={styles.label}>{t.modal.name}</label>
+        <label className={styles.label} htmlFor={`${formId}-name`}>{t.modal.name}</label>
         <input
+          id={`${formId}-name`}
           type="text"
           className={styles.input}
           value={name}
@@ -247,7 +248,7 @@ export const AddEditModal: React.FC<AddEditModalProps> = ({
       </div>
 
       <div className={styles.formGroup}>
-        <label className={styles.label}>{t.modal.icon}</label>
+        <span className={styles.label}>{t.modal.icon}</span>
         <div className={styles.iconSection}>
           <input
             ref={fileInputRef}
@@ -337,7 +338,8 @@ export const AddEditModal: React.FC<AddEditModalProps> = ({
       {!item && onBatchImport && (
         <>
           <div className={styles.footerDivider} />
-          <div
+          <button
+            type="button"
             className={styles.batchCard}
             onClick={() => {
               onClose();
@@ -348,7 +350,7 @@ export const AddEditModal: React.FC<AddEditModalProps> = ({
               <path d="M4 4h6v6H4V4zm10 0h6v6h-6V4zM4 14h6v6H4v-6zm10 0h6v6h-6v-6z" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
             <span>{t.modal.batchImport}（beta）</span>
-          </div>
+          </button>
         </>
       )}
     </Modal>

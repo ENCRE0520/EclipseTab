@@ -2,7 +2,7 @@
    小组件通用样式
    设计规则：
    - 1:1 正方形（240×240，8px 网格）
-   - 最多 2 种字体家族：正文 SF / 系统字，数字 SF PRO（非 Mac 平台使用内置同宽同重数字子集）
+   - 正文和计时数字共用可变字体，计时数字使用窄字宽
    - 最多 3 种字重：400 / 500 / 600
    - 白边描边由外层 .frame 承载（不会被内层 transform: scale 影响 → 缩放时宽度恒定）
    ============================================================================ */
@@ -15,6 +15,7 @@
 /* ===== 外框：白边描边（不缩放）===== */
 
 .frame {
+    --widget-surface: var(--color-bg-primary);
     position: relative;
     isolation: isolate;
     border-radius: calc(var(--widget-radius) * var(--widget-scale, 1));
@@ -23,7 +24,16 @@
     transition: filter var(--transition-smooth);
 }
 
-/* 用真实外扩层承载描边，避免 outline 在缩放后的右侧 / 底侧出现透明缝 */
+:global([data-theme='default']) .frame {
+    --widget-surface: var(--color-glass-surface);
+    backdrop-filter: blur(var(--backdrop-blur-medium));
+    -webkit-backdrop-filter: blur(var(--backdrop-blur-medium));
+}
+
+:global([data-theme='light']) .frame { --widget-surface: var(--gray-200); }
+:global([data-theme='dark']) .frame { --widget-surface: var(--gray-800); }
+
+/* 底色延伸到描边下方，避免分别栅格化的圆角之间露出壁纸。 */
 .frame::before {
     content: '';
     position: absolute;
@@ -31,7 +41,8 @@
     inset: calc(var(--sticker-outline-width) * -1);
     border-radius: calc(var(--widget-radius) * var(--widget-scale, 1) + var(--sticker-outline-width));
     corner-shape: var(--widget-corner-shape);
-    background: var(--color-sticker-stroke);
+    background: var(--widget-surface);
+    border: var(--sticker-outline-width) solid var(--color-widget-border, var(--color-sticker-stroke));
     pointer-events: none;
 }
 
@@ -39,7 +50,6 @@
 
 .surface {
     --widget-accent: #d34738;
-    --widget-surface: var(--color-bg-primary);
     position: relative;
     z-index: 1;
     box-sizing: border-box;
@@ -51,7 +61,7 @@
     border: 0;
     border-radius: var(--widget-radius);
     corner-shape: var(--widget-corner-shape);
-    background: var(--widget-surface);
+    background: transparent;
     color: var(--color-text-primary);
     overflow: hidden;
     transform-origin: top left;
@@ -66,9 +76,13 @@
     text-rendering: optimizeLegibility;
 }
 
-:global([data-theme='default']) .surface { --widget-surface: var(--color-bg-tertiary); }
-:global([data-theme='light']) .surface { --widget-surface: var(--gray-200); }
-:global([data-theme='dark']) .surface { --widget-surface: var(--gray-800); }
+:global([data-theme='default']) .surface {
+    --color-bg-secondary: var(--color-glass-layer);
+    --color-bg-tertiary: var(--white-alpha-36);
+    --color-text-primary: var(--color-glass-text);
+    --color-text-secondary: var(--color-glass-muted);
+    --widget-picker-opacity: 1;
+}
 
 .calendar { --widget-accent: #d34738; }
 .focus { --widget-accent: #ae5b2a; }
@@ -76,6 +90,7 @@
 :global([data-theme='dark']) .calendar { --widget-accent: #ff8074; }
 :global([data-theme='dark']) .focus { --widget-accent: #eeb37e; }
 :global([data-theme='dark']) .countdown { --widget-accent: #b6afff; }
+:global([data-theme='default']) .countdown { --widget-accent: #352a73; }
 
 .surface button {
     display: flex;
@@ -92,6 +107,234 @@
 .surface button:active { transform: scale(0.94); }
 .surface button:disabled { cursor: default; }
 .surface:disabled { pointer-events: none; }
+
+.frame:has(> .shakeClock) {
+    --widget-surface: var(--gray-200);
+}
+
+:global([data-theme='dark']) .frame:has(> .shakeClock) {
+    --widget-surface: var(--gray-800);
+}
+
+.surface.shakeClock {
+    padding: 0;
+    background: var(--widget-surface);
+    color: #444;
+}
+
+:global([data-theme='dark']) .surface.shakeClock {
+    color: #f5f5f5;
+}
+
+.shakeClockStage {
+    position: absolute;
+    inset: 0;
+}
+
+.shakeClockStage > span {
+    position: absolute;
+    top: 0;
+    left: 0;
+    translate: -50% -50%;
+    line-height: 1;
+}
+
+.shakeClockStage[data-reassembling] > span {
+    transition: transform 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.shakeClockStage[data-font-pending] {
+    visibility: hidden;
+}
+
+.shakeClockDisc {
+    z-index: 1;
+    display: grid;
+    place-items: center;
+    box-sizing: border-box;
+    width: 104px;
+    height: 104px;
+    border-radius: 50%;
+    corner-shape: round;
+    font-size: 42px;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.04em;
+}
+
+.shakeClockHour {
+    background: #000;
+    color: #fff;
+}
+
+.shakeClockMinute {
+    background: #fff;
+    color: #000;
+}
+
+.shakeClockWeekday,
+.shakeClockDate {
+    font-size: 26px;
+    letter-spacing: -0.025em;
+}
+
+.surface.flipClock {
+    justify-content: center;
+    padding: 12px;
+    background: #fff;
+}
+
+.frame:has(> .flipClock)::before {
+    background: #fff;
+    border-color: #fff;
+}
+
+.flipDisplay {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 8px minmax(0, 1fr);
+    align-items: center;
+    gap: 5px;
+    padding: 8px;
+    border-radius: 18px;
+    background: linear-gradient(#141414, #202020);
+    box-shadow: inset 0 2px 4px #0009, 0 1px 1px #fff6, 0 -1px 1px #0004;
+}
+
+.flipPlate {
+    --fold-duration: 200ms;
+    --land-duration: 280ms;
+    position: relative;
+    height: 168px;
+    perspective: 460px;
+    font-size: 132px;
+    font-variation-settings: var(--widget-flip-axes);
+    font-weight: 480;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+}
+
+.flipHalf {
+    position: absolute;
+    inset-inline: 0;
+    height: 50%;
+    overflow: hidden;
+}
+
+.flipHalf > span {
+    position: absolute;
+    inset-inline: 0;
+    display: grid;
+    height: 200%;
+    place-items: center;
+}
+
+.flipUpper {
+    top: 0;
+    border-radius: 11px 11px 0 0;
+    background: linear-gradient(#373737, #282828);
+    box-shadow: inset 0 1px 0 #fff2;
+    color: #f2f2f2;
+}
+
+.flipUpper > span { top: 0; }
+
+.flipLower {
+    bottom: 0;
+    border-radius: 0 0 11px 11px;
+    background: linear-gradient(#404040, #303030);
+    box-shadow: inset 0 -2px 1px #0004;
+    color: #fff;
+}
+
+.flipLower > span { bottom: 0; }
+
+.flipHinge {
+    position: absolute;
+    z-index: 3;
+    inset: 50% 0 auto;
+    height: 1px;
+    background: #171717;
+    box-shadow: 0 1px 0 #fff1;
+}
+
+.flipHinge::before,
+.flipHinge::after {
+    content: '';
+    position: absolute;
+    top: -4px;
+    width: 3px;
+    height: 9px;
+    border-radius: 2px;
+    background: linear-gradient(#696969, #414141);
+    box-shadow: 0 1px 1px #0008;
+}
+
+.flipHinge::before { left: 0; }
+.flipHinge::after { right: 0; }
+
+.flipColon {
+    display: grid;
+    justify-items: center;
+    gap: 10px;
+}
+
+.flipColon::before,
+.flipColon::after {
+    content: '';
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: #aaa;
+    box-shadow: inset 0 1px 0 #fff3, 0 1px 1px #0008;
+}
+
+.flipAccessibleTime {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+    white-space: nowrap;
+}
+
+/* Keep the old lower half behind the moving card until the new half lands. */
+.flipPrevious {
+    z-index: 1;
+    animation: flipHide calc(var(--fold-duration) + var(--land-duration)) step-end both;
+}
+
+.flipOutgoing,
+.flipIncoming {
+    z-index: 2;
+    backface-visibility: hidden;
+}
+
+.flipOutgoing {
+    transform-origin: bottom;
+    animation: flipFold var(--fold-duration) cubic-bezier(0.45, 0, 0.85, 0.55) both;
+}
+
+.flipIncoming {
+    transform-origin: top;
+    animation: flipLand var(--land-duration) cubic-bezier(0.16, 0.72, 0.3, 1) var(--fold-duration) both;
+}
+
+@keyframes flipHide {
+    to { visibility: hidden; }
+}
+
+@keyframes flipFold {
+    from { transform: rotateX(0deg); }
+    to { transform: rotateX(-90deg); visibility: hidden; }
+}
+
+@keyframes flipLand {
+    from { transform: rotateX(90deg); filter: brightness(0.75); }
+    to { transform: rotateX(0deg); filter: brightness(1); visibility: hidden; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .flipMotion { display: none; }
+}
 
 .icon {
     display: block;
@@ -155,6 +398,113 @@
     font-weight: 600;
 }
 
+:global([data-theme='default']) .day.currentDay {
+    background: var(--blue-alpha-20);
+    box-shadow: inset 0 0 0 1px var(--blue-alpha-50);
+    color: var(--color-text-primary);
+}
+
+/* 时钟日历 */
+
+.surface.dateClock {
+    --date-clock-paper: #e9edff;
+    --date-clock-ink: #22366f;
+    --date-clock-block: #a7b9f6;
+    --date-clock-accent: #2c51d9;
+    --color-text-primary: var(--date-clock-ink);
+    --color-text-secondary: var(--date-clock-ink);
+    padding: 14px;
+    background: var(--date-clock-paper);
+}
+
+:global([data-theme='dark']) .surface.dateClock {
+    --date-clock-paper: #1e2848;
+    --date-clock-ink: #f0f4ff;
+    --date-clock-block: #354e9b;
+    --date-clock-accent: #365cdd;
+}
+
+.dateClockFace {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    flex: 1;
+    min-height: 0;
+}
+
+.dateClockTime,
+.dateClockWeekday,
+.dateClock button.dateClockDay {
+    display: grid;
+    place-items: center;
+    border-radius: 12px;
+    background: var(--date-clock-block);
+    color: var(--date-clock-ink);
+    font-size: 64px;
+    font-weight: 500;
+    font-variation-settings: 'wdth' 94;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.045em;
+    line-height: 1;
+}
+
+.dateClockTime {
+    grid-column: 1 / -1;
+    font-size: 72px;
+}
+
+.dateClockWeekday:lang(zh) > span {
+    white-space: nowrap;
+    transform: scaleX(0.75);
+}
+
+.dateClock button.dateClockDay {
+    border-radius: 50%;
+    corner-shape: round;
+    background: var(--date-clock-accent);
+    color: #fff;
+}
+
+.dateClockCalendar,
+.dateClockCalendarGrid:not([hidden]) {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.dateClock button.dateClockMonth {
+    align-items: center;
+    align-self: flex-start;
+    gap: 9px;
+    min-height: 30px;
+    padding: 0 9px;
+    border-radius: 8px;
+    background: var(--date-clock-block);
+    color: var(--date-clock-ink);
+}
+
+.dateClockBack {
+    width: 6px;
+    height: 6px;
+    border-bottom: 2px solid currentColor;
+    border-left: 2px solid currentColor;
+    transform: rotate(45deg);
+}
+
+.dateClock button:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -4px;
+}
+
+.dateClock .day.currentDay,
+:global([data-theme='default']) .dateClock .day.currentDay {
+    background: var(--date-clock-accent);
+    box-shadow: none;
+    color: #fff;
+}
+
 /* ============================================================================
    计时器小组件
    ============================================================================ */
@@ -176,17 +526,15 @@
     min-height: 0;
 }
 
-/* 数字：SF PRO → Google Sans → 压缩体；高瘦 + 舒展字距 */
+/* 窄体数字保留计时器原有的高瘦比例。 */
 .timerDigits {
     display: inline-block;
     text-align: center;
     height: 106px;
     line-height: 106px;
-    font-family: var(--widget-number-font);
     font-size: 106px;
-    font-weight: 410;            /* 时钟小组件同源字重，高瘦数字字面 */
-    font-stretch: condensed;
-    font-variation-settings: 'wdth' 25;
+    font-variation-settings: var(--widget-display-axes);
+    font-weight: 480;
     letter-spacing: -0.015em;
     font-variant-numeric: tabular-nums;
     font-feature-settings: 'tnum' 1, 'lnum' 1;
@@ -309,6 +657,10 @@
     background: rgba(229, 72, 77, 0.12);
 }
 
+:global([data-theme='default']) .surface .timerActionStop {
+    color: #78262b;
+}
+
 :global([data-theme='dark']) .surface .timerActionStop {
     color: #ff6b6b;
     background: rgba(255, 107, 107, 0.16);
@@ -414,7 +766,7 @@
     font-weight: 500;
     font-variant-numeric: tabular-nums;
     color: var(--color-text-secondary);
-    opacity: 0.45;
+    opacity: var(--widget-picker-opacity, 0.45);
     font-synthesis: none;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -448,7 +800,7 @@
     font-size: inherit;
     font-weight: inherit;
     color: inherit;
-    opacity: 0.8;
+    opacity: var(--widget-picker-opacity, 0.8);
 }
 
 .wheelLocked {
@@ -495,11 +847,9 @@
 }
 
 .countdownCount {
-    font-family: var(--widget-number-font);
     font-size: 100px;
-    font-weight: 410;
-    font-stretch: condensed;
-    font-variation-settings: 'wdth' 25;
+    font-variation-settings: var(--widget-display-axes);
+    font-weight: 480;
     line-height: 0.92;
     letter-spacing: -0.04em;
     font-variant-numeric: tabular-nums;
@@ -549,9 +899,11 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     color: var(--color-text-secondary);
-    /* 26px + 比例数字：保证 zh-CN 最长日期（2026年12月12日）在 200px 内完整显示 */
+    /* 给最长的年月日组合留出显示空间。 */
     font-size: 26px;
     font-weight: 500;
+    font-variation-settings: 'wdth' 94;
+    letter-spacing: -0.01em;
     line-height: 1.25;
     font-family: var(--widget-text-font);
 }
@@ -568,8 +920,8 @@
 }
 
 .countdownEmptyPlus {
-    font-family: var(--widget-number-font);
     font-size: 48px;
+    font-variation-settings: var(--widget-display-axes);
     font-weight: 400;
     line-height: 1;
 }
@@ -628,7 +980,7 @@
 
 .field input::placeholder { color: var(--color-text-secondary); }
 
-:global([data-theme='light']) .field input { color-scheme: light; }
+:global(:is([data-theme='light'], [data-theme='default'])) .field input { color-scheme: light; }
 :global([data-theme='dark']) .field input { color-scheme: dark; }
 
 .formError {
@@ -660,6 +1012,11 @@
     background: var(--widget-accent);
     color: var(--white);
     font-weight: 600;
+}
+
+:global([data-theme='default']) .formActions button[type='submit'] {
+    background: var(--blue-alpha-20);
+    color: var(--widget-accent);
 }
 
 :global([data-theme='dark']) .formActions button[type='submit'] { color: #201e30; }

@@ -22,7 +22,7 @@
 
 /* Dock 内容容器 - 图标排列区域 */
 .dockContent {
-    background: var(--color-bg-secondary);
+    background: var(--color-glass-surface, var(--color-bg-secondary));
     border-radius: var(--radius-large);
     padding: var(--spacing-gap-small);
     /* 右边留出空间给 Navigator (约 136px = 128px Navigator + 8px gap) */
@@ -244,7 +244,7 @@
     font-family: var(--font-family);
     font-size: var(--font-size-medium);
     font-weight: var(--font-weight-medium);
-    color: var(--color-text-tertiary);
+    color: var(--color-glass-muted, var(--color-text-tertiary));
     text-align: left;
     line-height: var(--line-height-body);
     user-select: none;

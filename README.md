@@ -7,7 +7,7 @@
 [![Chrome Web Store](https://img.shields.io/badge/Chrome-安装-brightgreen?logo=googlechrome)](https://chromewebstore.google.com/detail/eclipse-tab/lcnmbgidemidmfffplkpflpdpmfdgabp)
 [![Edge Add-ons](https://img.shields.io/badge/Edge-安装-blue?logo=microsoftedge)](https://microsoftedge.microsoft.com/addons/detail/eclipse-tab/omlbmhdkajhbcdhjdgjalelbbmjoekfj)
 [![Firefox Add-ons](https://img.shields.io/badge/Firefox-安装-orange?logo=firefox)](https://addons.mozilla.org/zh-CN/firefox/addon/eclipse-tab/)
-[![Version](https://img.shields.io/badge/version-1.3.1-blue)](public/manifest.json)
+[![Version](https://img.shields.io/badge/version-1.3.3-blue)](public/manifest.json)
 [![License](https://img.shields.io/badge/License-GPL%20v3-blue.svg)](LICENSE)
 
 [English](README-en.md) · 简体中文
@@ -78,4 +78,4 @@ Eclipse Tab 无后端服务器，空间、设置与贴纸数据均保存在本�
 
 ---
 
-最近更新：2026-11-16 · 对应版本 v1.3.1
+最近更新：2026-11-19 · 对应版本 v1.3.3

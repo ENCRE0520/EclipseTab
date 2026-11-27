@@ -42,6 +42,7 @@ type CloudSnapshot = SnapshotPackage & {
 
 const MANIFEST_PATH = `${SNAPSHOT_DIR}/manifest.json`;
 const DATA_PATH = `${SNAPSHOT_DIR}/data.json`;
+const PERMISSION_DENIED = 'Permission denied. Allow access to the WebDAV server and try again.';
 
 /** 获取同步选项 */
 function getSyncOptions(): SyncOptions {
@@ -142,6 +143,7 @@ export async function checkForUpdates(): Promise<{ hasUpdate: boolean; remoteTim
     if (!config || !isAutoSyncEnabled()) return { hasUpdate: false };
 
     try {
+        if (!await hasHostPermission(config)) return { hasUpdate: false };
         const snapshot = await downloadCloudSnapshot(config, false);
         if (!snapshot) return { hasUpdate: false };
         const remoteTime = snapshot.manifest.lastUpdated;
@@ -161,6 +163,7 @@ export async function checkForUpdates(): Promise<{ hasUpdate: boolean; remoteTim
 export async function autoSync(): Promise<void> {
     const config = getWebDAVConfig();
     if (!config || !isAutoSyncEnabled()) return;
+    if (!await hasHostPermission(config)) return;
 
     const lastSync = getLastSyncTime();
 
@@ -170,7 +173,7 @@ export async function autoSync(): Promise<void> {
             setTimeout(() => window.location.reload(), 300);
             return;
         }
-        if (hasLocalChanges()) await uploadToCloud();
+        if (hasLocalChanges()) await uploadToCloud(false);
         return;
     }
 
@@ -181,38 +184,43 @@ export async function autoSync(): Promise<void> {
         return;
     }
 
-    if (hasLocalChanges()) await uploadToCloud();
+    if (hasLocalChanges()) await uploadToCloud(false);
 }
 
 // ============================================================================
 
-/**
- * 请求 Chrome 授予扩展对指定 URL 的访问权限
- */
+function getWebDAVHostPattern(address: string): string {
+    const url = new URL(address);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('Invalid WebDAV protocol');
+
+    // Firefox 的站点权限无法匹配带端口的模式，实际连接仍使用原始 URL。
+    const origin = url.port && chrome.runtime.getURL('').startsWith('moz-extension://')
+        ? `${url.protocol}//${url.hostname}`
+        : url.origin;
+    return `${origin}/*`;
+}
+
+// Firefox 必须在点击处理期间发起授权，不能先等待异步权限检查。
 async function requestHostPermission(url: string): Promise<boolean> {
     // 非扩展环境（如 dev server）跳过
     if (typeof chrome === 'undefined' || !chrome.permissions) return true;
 
     try {
-        const origin = new URL(url).origin;
-        return await chrome.permissions.request({ origins: [`${origin}/*`] });
+        return await chrome.permissions.request({ origins: [getWebDAVHostPattern(url)] });
     } catch {
         return false;
     }
 }
 
 /**
- * 在执行 WebDAV 请求前确保有权限
+ * 检查已有的 WebDAV 站点权限
  */
-async function ensureHostPermission(config: WebDAVConfig): Promise<boolean> {
+async function hasHostPermission(config: WebDAVConfig): Promise<boolean> {
     // 非扩展环境跳过权限检查
     if (typeof chrome === 'undefined' || !chrome.permissions) return true;
 
     try {
-        const origin = new URL(config.url).origin;
-        const hasIt = await chrome.permissions.contains({ origins: [`${origin}/*`] });
-        if (hasIt) return true;
-        return await requestHostPermission(config.url);
+        return await chrome.permissions.contains({ origins: [getWebDAVHostPattern(config.url)] });
     } catch {
         return false;
     }
@@ -238,9 +246,9 @@ export async function testConnection(): Promise<SyncResult> {
     const config = getWebDAVConfig();
     if (!config) return { ok: false, message: 'Please fill in server URL, username and password' };
 
-    const hasPermission = await ensureHostPermission(config);
+    const hasPermission = await requestHostPermission(config.url);
     if (!hasPermission) {
-        return { ok: false, message: 'Permission denied. Please grant access to the WebDAV server in the popup.' };
+        return { ok: false, message: PERMISSION_DENIED };
     }
 
     const result = await testWebDAVConnection(config);
@@ -250,13 +258,15 @@ export async function testConnection(): Promise<SyncResult> {
 /**
  * 上传数据到云端（覆盖新版 snapshot，不覆盖旧云备份）
  */
-export async function uploadToCloud(): Promise<SyncResult> {
+export async function uploadToCloud(requestPermission = true): Promise<SyncResult> {
     const config = getWebDAVConfig();
     if (!config) return { ok: false, message: 'Please configure WebDAV connection first' };
 
-    const hasPermission = await ensureHostPermission(config);
-    if (!hasPermission) {
-        return { ok: false, message: 'Permission denied. Please grant access to the WebDAV server in the popup.' };
+    const permission = requestPermission
+        ? requestHostPermission(config.url)
+        : hasHostPermission(config);
+    if (!await permission) {
+        return { ok: false, message: PERMISSION_DENIED };
     }
 
     const options = getSyncOptions();
@@ -281,9 +291,9 @@ export async function downloadFromCloud(force = false): Promise<SyncResult & { h
     const config = getWebDAVConfig();
     if (!config) return { ok: false, message: 'Please configure WebDAV connection first' };
 
-    const hasPermission = await ensureHostPermission(config);
-    if (!hasPermission) {
-        return { ok: false, message: 'Permission denied. Please grant access to the WebDAV server in the popup.' };
+    const permission = force ? hasHostPermission(config) : requestHostPermission(config.url);
+    if (!await permission) {
+        return { ok: false, message: PERMISSION_DENIED };
     }
 
     try {

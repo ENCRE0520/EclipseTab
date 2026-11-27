@@ -18,12 +18,23 @@
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    transition: all var(--transition-medium);
+    transition: filter var(--transition-medium), transform var(--transition-medium);
     border: 2px solid transparent;
+}
+
+[data-theme='default'] .uploadBtn {
+    background: var(--color-bg-tertiary);
+    box-shadow: inset 0 0 0 1px var(--settings-control-border, var(--color-border));
 }
 
 .uploadBtn:hover {
     filter: brightness(1.05);
+}
+
+.uploadBtn:focus-visible,
+.deleteBtn:focus-visible {
+    outline: 2px solid var(--settings-control-accent, var(--blue-500));
+    outline-offset: 1px;
 }
 
 .uploadBtn:active {
@@ -61,7 +72,7 @@
 }
 
 .active {
-    border-color: var(--blue-500);
+    border-color: var(--settings-control-accent, var(--blue-500));
     box-shadow: 0 0 0 1px var(--black-alpha-10);
 }
 
@@ -95,7 +106,8 @@
     height: 8px;
 }
 
-.thumbnail:hover .deleteBtn {
+.thumbnail:hover .deleteBtn,
+.deleteBtn:focus-visible {
     opacity: 1;
 }
 
@@ -104,9 +116,8 @@
     transform: scale(1.1);
 }
 
-/* Dark mode support for upload icon */
-[data-theme='dark'] .uploadBtn img {
-    filter: invert(1);
+.uploadBtn img {
+    filter: var(--settings-icon-filter, none);
 }
 
 @keyframes pulse {

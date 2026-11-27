@@ -300,7 +300,7 @@ const RecycleBinItem: React.FC<{
                 onTouchEnd={onTouchEnd}
                 onDoubleClick={(e) => { e.stopPropagation(); onRestore(sticker); }}
             >
-                {sticker.type === 'widget' && ['calendar', 'focus', 'countdown'].includes(sticker.widgetType || '') ? (
+                {sticker.type === 'widget' && ['dateClock', 'flipClock', 'shakeClock', 'calendar', 'focus', 'countdown'].includes(sticker.widgetType || '') ? (
                     <ProductivityWidget sticker={sticker} preview scale={0.25} />
                 ) : sticker.type === 'widget' && sticker.widgetType === 'roundedAnalogClock' ? (
                     <AnalogClockWidget scale={0.35} shape="roundedSquare" />

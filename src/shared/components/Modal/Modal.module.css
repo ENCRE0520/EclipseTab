@@ -1,4 +1,21 @@
 /* ===== 通用模态框样式 ===== */
+[data-theme='default'] .glassPalette {
+  --color-bg-primary: var(--color-glass-raised);
+  --color-bg-secondary: var(--black-alpha-10);
+  --color-bg-tertiary: var(--black-alpha-15);
+  --color-text-primary: var(--color-glass-text);
+  --color-text-secondary: var(--color-glass-muted);
+  --color-danger: #76242c;
+  --color-danger-soft: var(--color-danger);
+  --color-border: var(--black-alpha-18);
+  --blue-focus: #1749a0;
+}
+
+[data-theme='default'] .glassPalette button:focus-visible {
+  outline: 2px solid var(--blue-focus);
+  outline-offset: 1px;
+}
+
 /* 模态框背景遮罩 */
 .backdrop {
   position: fixed;
@@ -15,6 +32,7 @@
 
 /* 模态框容器 - 玻璃态效果 */
 .container {
+  composes: glassPalette;
   backdrop-filter: blur(var(--backdrop-blur-large));
   -webkit-backdrop-filter: blur(var(--backdrop-blur-large));
   background: var(--color-bg-primary);

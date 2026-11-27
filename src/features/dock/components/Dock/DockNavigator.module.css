@@ -13,7 +13,7 @@
     padding: var(--spacing-padding-small);
 
     /* 背景色 */
-    background: var(--color-bg-primary);
+    background: var(--color-glass-layer, var(--color-bg-primary));
     backdrop-filter: blur(var(--backdrop-blur-small));
     -webkit-backdrop-filter: blur(var(--backdrop-blur-small));
     border: 1px solid var(--color-border);
@@ -24,6 +24,12 @@
     user-select: none;
     transition: all 0.2s ease,
         height 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* Dock 的外层已经模糊壁纸，内层只叠一层浅色。 */
+[data-theme='default'] .navigator {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
 }
 
 .navigator:hover {
@@ -45,8 +51,8 @@
 .spaceName {
     font-family: var(--font-family);
     font-size: var(--font-size-medium);
-    font-weight: var(--font-weight-medium);
-    color: var(--color-text-primary);
+    font-weight: var(--font-weight-semibold);
+    color: var(--color-glass-text, var(--color-text-primary));
     text-transform: capitalize;
 
     /* 文字溢出处理 */
@@ -69,7 +75,7 @@
     width: 5px;
     height: 5px;
     border-radius: 50%;
-    background: var(--color-text-tertiary);
+    background: var(--color-glass-muted, var(--color-text-tertiary));
     transition: all 0.2s ease;
 }
 
@@ -78,7 +84,7 @@
     width: 14px;
     height: 5px;
     border-radius: 3px;
-    background: var(--color-text-primary);
+    background: var(--color-glass-text, var(--color-text-primary));
 }
 
 /* @supports: superellipse(1.5) 浏览器使用放大圆角 */

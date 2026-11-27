@@ -1,6 +1,7 @@
 /* ===== 搜索框组件样式 ===== */
 /* 外层容器 - 玻璃态效果 */
 .searcher {
+  color: var(--color-glass-text, var(--color-text-primary));
   position: relative;
   z-index: var(--z-dock);
   backdrop-filter: blur(var(--backdrop-blur-large));
@@ -17,7 +18,7 @@
 
 /* 内层容器 - 包含搜索输入和按钮 */
 .innerContainer {
-  background: var(--color-bg-secondary);
+  background: var(--color-glass-surface, var(--color-bg-secondary));
   border-radius: var(--radius-default-in);
   padding: var(--spacing-padding-extrasmall) var(--spacing-padding-extrasmall) var(--spacing-padding-extrasmall) var(--spacing-padding-large);
   display: flex;
@@ -69,7 +70,7 @@
   font-weight: var(--font-weight-medium);
   font-size: var(--font-size-medium);
   line-height: var(--line-height-none);
-  color: var(--color-text-secondary);
+  color: var(--color-glass-muted, var(--color-text-secondary));
   white-space: nowrap;
   margin: 0;
 }
@@ -88,7 +89,7 @@
   font-weight: var(--font-weight-medium);
   font-size: var(--font-size-medium);
   line-height: var(--line-height-none);
-  color: var(--color-text-primary);
+  color: inherit;
   text-decoration: underline;
   text-underline-position: from-font;
   white-space: nowrap;
@@ -109,7 +110,7 @@
 
 /* 搜索按钮容器 */
 .iconContainer {
-  background: var(--color-bg-secondary);
+  background: var(--color-glass-layer, var(--color-bg-secondary));
   border-radius: var(--radius-small);
   padding: var(--spacing-padding-small) var(--spacing-padding-small);
   display: flex;
@@ -120,7 +121,7 @@
   cursor: pointer;
   border: none;
   flex-shrink: 0;
-  color: var(--color-text-primary);
+  color: inherit;
 }
 
 /* 星号图标 */
@@ -140,7 +141,7 @@
   font-weight: var(--font-weight-medium);
   font-size: var(--font-size-medium);
   line-height: var(--line-height-none);
-  color: var(--color-text-primary);
+  color: inherit;
   background: transparent;
   border: none;
   outline: none;
@@ -154,8 +155,8 @@
 
 /* 输入框占位符样式 */
 .searchInput::placeholder {
-  color: var(--color-text-secondary);
-  opacity: 0.6;
+  color: var(--color-glass-muted, var(--color-text-secondary));
+  opacity: 1;
 }
 
 /* 搜索按钮图标 */
@@ -165,7 +166,7 @@
   justify-content: center;
   width: var(--search-icon-size);
   height: var(--search-icon-size);
-  opacity: var(--opacity-muted);
+  color: var(--color-glass-muted, var(--color-text-secondary));
 }
 
 /* 搜索按钮文本 */
@@ -174,7 +175,7 @@
   font-weight: var(--font-weight-medium);
   font-size: var(--font-size-medium);
   line-height: var(--line-height-none);
-  color: var(--color-text-primary);
+  color: inherit;
   white-space: nowrap;
   margin: 0;
 }

@@ -1,5 +1,5 @@
 .suggestionsList {
-    background: var(--color-bg-secondary);
+    background: var(--color-glass-surface, var(--color-bg-secondary));
     border: 1px solid var(--color-border);
     border-radius: var(--radius-default);
     box-shadow: var(--shadow-combined);
@@ -20,7 +20,7 @@
     cursor: pointer;
     font-family: var(--font-family);
     font-size: var(--font-size-medium);
-    color: var(--color-text-primary);
+    color: var(--color-glass-text, var(--color-text-primary));
     border-radius: var(--radius-small);
     transition: background-color var(--transition-medium);
     display: flex;
@@ -30,7 +30,7 @@
 
 .suggestionItem:hover,
 .suggestionItem.active {
-    background-color: var(--color-bg-tertiary);
+    background-color: var(--color-glass-layer, var(--color-bg-tertiary));
 }
 
 .suggestionText {

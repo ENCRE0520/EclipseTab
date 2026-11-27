@@ -1,4 +1,5 @@
 import React, { useState, useRef, useCallback, useEffect } from 'react';
+import { flushSync } from 'react-dom';
 import { Sticker, IMAGE_MAX_WIDTH } from '@/shared/types';
 import { FloatingToolbar } from './FloatingToolbar';
 import { useThemeData } from '@/features/theme/context/ThemeContext';
@@ -6,9 +7,11 @@ import { db } from '@/shared/utils/db';
 import { hasMarkdownLinks, splitTextWithLinks } from '@/shared/utils/markdownLinks';
 import checkIcon from '@/assets/icons/for-checkbox.svg';
 import styles from './ZenShelf.module.css';
+import { ResizeHandle } from './ResizeHandle';
 import { ClockWidget } from './ClockWidget';
 import { AnalogClockWidget } from './AnalogClockWidget';
 import { ProductivityWidget } from './widgets/ProductivityWidget';
+import type { ShakeClockHandle } from './widgets/ShakeClockWidget';
 
 // ============================================================================
 // 文字贴纸的主题感知颜色反转
@@ -99,10 +102,13 @@ const StickerItemComponent: React.FC<StickerItemProps> = ({
     const elementRef = useRef<HTMLDivElement>(null);
     const [isDragging, setIsDragging] = useState(false);
     const [isResizing, setIsResizing] = useState(false);
+    const [resizePreviewScale, setResizePreviewScale] = useState<number | null>(null);
     const [isBouncing, setIsBouncing] = useState(false);
     const [isDropDeleting, setIsDropDeleting] = useState(false);
     const [stickerRect, setStickerRect] = useState<DOMRect | null>(null);
     const dragStartRef = useRef<{ x: number; y: number; stickerX: number; stickerY: number } | null>(null);
+    const shakeClockRef = useRef<ShakeClockHandle>(null);
+    const shakeSampleRef = useRef({ x: 0, y: 0, time: 0, lastShake: -Infinity });
     const resizeStartRef = useRef<{ x: number; y: number; startScale: number } | null>(null);
     const [imageNaturalWidth, setImageNaturalWidth] = useState<number>(300);
     // 图片贴纸的解析后 Blob URL
@@ -230,6 +236,9 @@ const StickerItemComponent: React.FC<StickerItemProps> = ({
             stickerX: sticker.x,
             stickerY: sticker.y,
         };
+        if (shakeClockRef.current) {
+            shakeSampleRef.current = { x: e.clientX, y: e.clientY, time: e.timeStamp, lastShake: -Infinity };
+        }
 
         // 重置物理效果
         physicsRef.current.lastX = e.clientX;
@@ -252,6 +261,24 @@ const StickerItemComponent: React.FC<StickerItemProps> = ({
 
         const handleMouseMove = (e: MouseEvent) => {
             if (!dragStartRef.current) return;
+
+            const shakeClock = shakeClockRef.current;
+            if (shakeClock) {
+                const sample = shakeSampleRef.current;
+                const elapsed = e.timeStamp - sample.time;
+                if (elapsed >= 24) {
+                    const dx = e.clientX - sample.x;
+                    const dy = e.clientY - sample.y;
+                    const duration = Math.min(elapsed, 48);
+                    if (Math.hypot(dx, dy) > Math.max(18, duration * 0.85) && e.timeStamp - sample.lastShake > 180) {
+                        shakeClock.shake(dx / duration, dy / duration);
+                        sample.lastShake = e.timeStamp;
+                    }
+                    sample.x = e.clientX;
+                    sample.y = e.clientY;
+                    sample.time = e.timeStamp;
+                }
+            }
 
             const dx = e.clientX - dragStartRef.current.x;
             const dy = e.clientY - dragStartRef.current.y;
@@ -589,21 +616,20 @@ const StickerItemComponent: React.FC<StickerItemProps> = ({
             if (resizeRafId === null) {
                 resizeRafId = requestAnimationFrame(() => {
                     resizeRafId = null;
-                    if (pendingScale !== null) {
-                        onScaleChange(pendingScale);
-                    }
+                    // Only this sticker renders before paint while the pointer moves.
+                    flushSync(() => setResizePreviewScale(pendingScale));
                 });
             }
         };
 
         const handleMouseUp = () => {
-            // 确保最终缩放值被更新
             if (resizeRafId !== null) {
                 cancelAnimationFrame(resizeRafId);
-                if (pendingScale !== null) {
-                    onScaleChange(pendingScale);
-                }
             }
+            if (pendingScale !== null && pendingScale !== resizeStartRef.current?.startScale) {
+                onScaleChange(pendingScale);
+            }
+            setResizePreviewScale(null);
             setIsResizing(false);
             resizeStartRef.current = null;
         };
@@ -642,6 +668,7 @@ const StickerItemComponent: React.FC<StickerItemProps> = ({
         styles.sticker,
         sticker.type === 'text' && styles.stickerText,
         isDragging && styles.dragging,
+        isResizing && styles.resizing,
         isBouncing && styles.bounceBack,
         isDropDeleting && styles.dropDelete,
         isSelected && !isBatchSelected && styles.selected,
@@ -650,8 +677,9 @@ const StickerItemComponent: React.FC<StickerItemProps> = ({
     ].filter(Boolean).join(' ');
 
     // 根据缩放比例计算实际图片宽度（不受视口缩放影响，固定尺寸）
+    const displayScale = resizePreviewScale ?? (sticker.scale || 1);
     const imageWidth = sticker.type === 'image'
-        ? Math.min(imageNaturalWidth, IMAGE_MAX_WIDTH) * (sticker.scale || 1)
+        ? Math.min(imageNaturalWidth, IMAGE_MAX_WIDTH) * displayScale
         : undefined;
 
     // 为文字贴纸计算字体大小（不受视口缩放影响，固定尺寸）
@@ -749,34 +777,25 @@ const StickerItemComponent: React.FC<StickerItemProps> = ({
                             </div>
                         )}
                     </div>
-                ) : sticker.type === 'widget' && ['calendar', 'focus', 'countdown'].includes(sticker.widgetType || '') ? (
+                ) : sticker.type === 'widget' && ['dateClock', 'flipClock', 'shakeClock', 'calendar', 'focus', 'countdown'].includes(sticker.widgetType || '') ? (
                     <div className={[styles.widgetContainer, styles.productivityWidgetContainer, isDragging && styles.dragging, isCreativeMode && styles.creativeHover].filter(Boolean).join(' ')}>
-                        <ProductivityWidget sticker={sticker} />
-                        <div className={styles.resizeHandle} onMouseDown={handleResizeStart} />
+                        <ProductivityWidget sticker={sticker} scale={displayScale} shakeClockRef={shakeClockRef} />
+                        <ResizeHandle onMouseDown={handleResizeStart} />
                     </div>
                 ) : sticker.type === 'widget' && sticker.widgetType === 'roundedAnalogClock' ? (
                     <div className={[styles.widgetContainer, styles.analogWidgetContainer, isDragging && styles.dragging, isCreativeMode && styles.creativeHover].filter(Boolean).join(' ')}>
-                        <AnalogClockWidget scale={sticker.scale || 1} shape="roundedSquare" />
-                        <div
-                            className={styles.resizeHandle}
-                            onMouseDown={handleResizeStart}
-                        />
+                        <AnalogClockWidget scale={displayScale} shape="roundedSquare" />
+                        <ResizeHandle onMouseDown={handleResizeStart} />
                     </div>
                 ) : sticker.type === 'widget' && sticker.widgetType === 'analogClock' ? (
                     <div className={[styles.widgetContainer, styles.analogWidgetContainer, isDragging && styles.dragging, isCreativeMode && styles.creativeHover].filter(Boolean).join(' ')}>
-                        <AnalogClockWidget scale={sticker.scale || 1} />
-                        <div
-                            className={styles.resizeHandle}
-                            onMouseDown={handleResizeStart}
-                        />
+                        <AnalogClockWidget scale={displayScale} />
+                        <ResizeHandle onMouseDown={handleResizeStart} />
                     </div>
                 ) : sticker.type === 'widget' && sticker.widgetType === 'clock' ? (
                     <div className={[styles.widgetContainer, styles.digitalWidgetContainer, isDragging && styles.dragging, isCreativeMode && styles.creativeHover].filter(Boolean).join(' ')}>
-                        <ClockWidget scale={sticker.scale || 1} />
-                        <div
-                            className={styles.resizeHandle}
-                            onMouseDown={handleResizeStart}
-                        />
+                        <ClockWidget scale={displayScale} />
+                        <ResizeHandle onMouseDown={handleResizeStart} />
                     </div>
                 ) : (
                     <div className={[
@@ -799,10 +818,7 @@ const StickerItemComponent: React.FC<StickerItemProps> = ({
                             onLoad={handleImageLoad}
                         />
                         {/* 调整大小控制柄 - 仅在悬停时可见 */}
-                        <div
-                            className={styles.resizeHandle}
-                            onMouseDown={handleResizeStart}
-                        />
+                        <ResizeHandle onMouseDown={handleResizeStart} />
                     </div>
                 )}
 

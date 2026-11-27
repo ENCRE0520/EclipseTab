@@ -120,7 +120,7 @@ export function SpaceSwitcher({
             el.style.transform = `translate3d(${curveX}px, ${y}px, 0) rotate(${rotation}deg) scale(${scale})`;
 
             if (isHovered) {
-                el.style.background = 'var(--color-bg-secondary)';
+                el.style.background = 'var(--color-glass-raised, var(--color-bg-secondary))';
             } else {
                 el.style.background = '';
             }

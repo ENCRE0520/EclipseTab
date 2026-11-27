@@ -2,6 +2,7 @@
 /* 复用 ZenShelf ContextMenu 样式模式 */
 
 .contextMenu {
+    composes: glassPalette from '../../../../shared/components/Modal/Modal.module.css';
     position: fixed;
     z-index: var(--z-modal);
     backdrop-filter: blur(var(--backdrop-blur-medium));
@@ -29,8 +30,7 @@
     font-size: var(--font-size-small);
     padding: var(--spacing-padding-extrasmall);
     line-height: var(--line-height-none);
-    color: var(--color-text-primary);
-    opacity: var(--opacity-muted);
+    color: var(--color-text-secondary);
     white-space: nowrap;
     margin: 0;
 }
@@ -145,10 +145,11 @@
     width: var(--icon-size-xs);
     height: var(--icon-size-xs);
     flex-shrink: 0;
-    opacity: 0.55;
+    color: var(--color-text-secondary);
 }
 
 .spaceSubmenu {
+    composes: glassPalette from '../../../../shared/components/Modal/Modal.module.css';
     position: fixed;
     z-index: var(--z-modal-content);
     min-width: 210px;

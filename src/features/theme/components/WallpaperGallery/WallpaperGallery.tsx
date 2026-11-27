@@ -41,10 +41,6 @@ export const WallpaperGallery: React.FC<WallpaperGalleryProps> = React.memo(({
         loadWallpapers();
     }, []);
 
-    const handleUploadClick = () => {
-        fileInputRef.current?.click();
-    };
-
     const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
         if (!file) return;
@@ -83,21 +79,22 @@ export const WallpaperGallery: React.FC<WallpaperGalleryProps> = React.memo(({
 
     return (
         <div className={styles.gridContainer}>
-            {/* Upload Button */}
-            <div
+            <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*,video/*"
+                onChange={handleFileChange}
+                hidden
+            />
+            <button
+                type="button"
                 className={`${styles.uploadBtn} ${isUploading ? styles.uploading : ''}`}
-                onClick={handleUploadClick}
+                onClick={() => fileInputRef.current?.click()}
+                disabled={isUploading}
                 title="Upload Wallpaper"
             >
-                <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="image/*,video/*"
-                    onChange={handleFileChange}
-                    style={{ display: 'none' }}
-                />
-                <img src={wallpaperIcon} alt="Upload" width={24} height={24} />
-            </div>
+                <img src={wallpaperIcon} alt="" width={24} height={24} />
+            </button>
 
             {/* Recent Wallpapers */}
             {recentWallpapers.map(wp => (

@@ -14,13 +14,31 @@
     z-index: var(--z-modal);
     backdrop-filter: blur(var(--backdrop-blur-medium));
     -webkit-backdrop-filter: blur(var(--backdrop-blur-medium));
-    background: var(--color-bg-primary);
+    background: var(--settings-shell-bg, var(--color-bg-primary));
     border: 1px solid var(--color-border);
     border-radius: var(--radius-default);
     padding: var(--spacing-padding-extrasmall);
     box-shadow: var(--shadow-small);
     display: flex;
     gap: var(--spacing-padding-extrasmall);
+}
+
+[data-theme='default'] .modal {
+    --settings-shell-bg: var(--color-glass-surface);
+    --settings-panel-bg: var(--color-glass-layer);
+    --settings-control-accent: #1749a0;
+    --settings-control-border: var(--gray-600);
+    --settings-swatch-edge: var(--black-alpha-15);
+    --color-bg-primary: rgb(0 0 0 / 4%);
+    --color-bg-secondary: rgb(0 0 0 / 6%);
+    --color-bg-tertiary: rgb(0 0 0 / 10%);
+    --color-text-primary: var(--color-glass-text);
+    --color-text-secondary: var(--color-glass-muted);
+    --color-text-tertiary: var(--color-glass-muted);
+}
+
+[data-theme='dark'] .modal {
+    --settings-icon-filter: invert(1);
 }
 
 /* 内层容器 */
@@ -79,7 +97,7 @@
 
 /* 默认主题激活状态 */
 .defaultThemeActive {
-    border-color: var(--blue-500);
+    border-color: var(--settings-control-accent, var(--blue-500));
     box-shadow: 0 0 0 1px var(--black-alpha-10);
 }
 
@@ -134,12 +152,25 @@
     flex-shrink: 0;
 }
 
-/* 暗色模式下图标颜色反转 - 提高可见性 */
-[data-theme='dark'] .themeGroupOption img,
-[data-theme='dark'] .defaultTheme img,
-[data-theme='dark'] .textureOption img,
-[data-theme='dark'] .wallpaperUploadBtn img {
-    filter: invert(1);
+.themeGroupOption img,
+.defaultTheme img,
+.textureOption img,
+.colorOption img {
+    filter: var(--settings-icon-filter, none);
+}
+
+@media (hover: hover) and (pointer: fine) {
+    [data-theme='default'] .themeGroupOption:hover {
+        background: var(--color-bg-tertiary);
+    }
+}
+
+.themeGroupOption:focus-visible,
+.defaultTheme:focus-visible,
+.textureOption:focus-visible,
+.colorOption:focus-visible {
+    outline: 2px solid var(--settings-control-accent, var(--blue-500));
+    outline-offset: 1px;
 }
 
 /* ===== 纹理选择区域 ===== */
@@ -147,6 +178,7 @@
 .textureSectionWrapper {
     height: 0;
     opacity: 0;
+    visibility: hidden;
     margin-bottom: 0;
     transform: scale(0.95);
     pointer-events: none;
@@ -154,6 +186,7 @@
     transition:
         height var(--transition-normal),
         opacity var(--transition-medium),
+        visibility var(--transition-normal),
         margin-bottom var(--transition-normal),
         transform var(--transition-normal);
 }
@@ -162,6 +195,7 @@
 .textureSectionWrapperOpen {
     height: 48px;
     opacity: 1;
+    visibility: visible;
     margin-bottom: var(--spacing-padding-small);
     transform: scale(1);
     pointer-events: auto;
@@ -281,8 +315,12 @@
 
 /* 颜色选项激活状态 */
 .colorOptionActive {
-    border: 2px solid var(--blue-500);
+    border: 2px solid var(--settings-control-accent, var(--blue-500));
     box-shadow: 0 0 0 1px var(--black-alpha-10);
+}
+
+[data-theme='default'] .colorOption:not(.colorOptionActive) {
+    box-shadow: inset 0 0 0 1px var(--settings-swatch-edge);
 }
 
 /* ===== 壁纸区域 ===== */
@@ -558,6 +596,10 @@
     line-height: var(--line-height-normal);
 }
 
+[data-theme='default'] .sectionHeading p {
+    font-size: var(--font-size-small);
+}
+
 .modalBody {
     position: relative;
     --settings-sidebar-width: 116px;
@@ -568,7 +610,7 @@
   --settings-tab-radius: 24px;
     --settings-connector-radius-x: 8px;
     --settings-connector-radius-y: var(--settings-connector-radius-x);
-    --settings-surface: var(--color-bg-secondary);
+    --settings-surface: var(--settings-panel-bg, var(--color-bg-secondary));
     display: flex;
     flex: 1;
     min-height: 0;
@@ -701,18 +743,16 @@
     color: var(--color-text-primary);
 }
 
-/* 透明主题侧栏默认使用浅色文字；只有检测到浅色背景时才切换为深色。 */
-[data-theme='default'][data-background-brightness='light'] .sidebarItem:not(.sidebarItemActive),
-[data-theme='default'][data-background-brightness='light'] .githubLink,
+[data-theme='default'] :is(.sidebarItem:not(.sidebarItemActive), .githubLink) {
+    color: var(--color-text-secondary);
+}
+
 [data-theme='light'] .sidebarItem:not(.sidebarItemActive),
 [data-theme='light'] .githubLink {
     color: var(--gray-950);
     text-shadow: none;
 }
 
-/* 透明主题落在深色背景时，侧栏需要独立的浅色对比度保障。 */
-[data-theme='default'][data-background-brightness='dark'] .sidebarItem:not(.sidebarItemActive),
-[data-theme='default'][data-background-brightness='dark'] .githubLink,
 [data-theme='dark'] .sidebarItem:not(.sidebarItemActive),
 [data-theme='dark'] .githubLink {
     color: var(--white);
@@ -720,6 +760,7 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
+    [data-theme='default'] :is(.sidebarItem:not(.sidebarItemActive), .githubLink):hover,
     .sidebarItem:not(.sidebarItemActive):hover {
         color: var(--color-text-primary);
     }
@@ -773,66 +814,48 @@
 
 .widgetList {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: var(--spacing-padding-medium);
-}
-
-.productivityCard { position: relative; }
-.productivityCard .widgetCardName { white-space: normal; text-wrap: balance; }
-.widgetAddOverlay { position: absolute; inset: 0; width: 100%; height: 100%; background: transparent; border: 0; border-radius: inherit; cursor: pointer; }
-.widgetAddOverlay:focus-visible { outline: 2px solid var(--blue-500); outline-offset: 2px; }
-
-.widgetCard {
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    padding: var(--spacing-padding-large) var(--spacing-padding-large) var(--spacing-padding-medium);
-    border: 0;
-    border-radius: var(--radius-small);
-    background: var(--color-bg-primary);
-    color: var(--color-text-primary);
-    font: inherit;
-    text-align: center;
-    cursor: pointer;
-    touch-action: manipulation;
-    transition: background-color var(--transition-fast), transform var(--transition-instant);
-}
-
-@media (hover: hover) and (pointer: fine) {
-    .widgetCard:hover {
-        background: var(--color-bg-tertiary);
-    }
-}
-
-.widgetCard:active {
-    transform: scale(0.96);
-}
-
-.widgetCard:focus-visible {
-    outline: 2px solid var(--blue-500);
-    outline-offset: 2px;
+    grid-template-columns: repeat(3, minmax(0, 96px));
+    justify-content: center;
+    gap: 32px;
+    padding-block: var(--spacing-padding-small);
 }
 
 .widgetPreview {
     --sticker-outline-width: 3px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    position: relative;
     width: 100%;
-    height: auto;
     aspect-ratio: 1;
-    overflow: visible;
+    rotate: var(--widget-preview-rotation);
+    transition: scale var(--transition-instant);
+}
+
+.widgetPreview:active {
+    scale: 0.96;
+}
+
+.widgetPreviewContent {
+    display: grid;
+    place-items: center;
+    height: 100%;
     pointer-events: none;
 }
 
-.widgetCardName {
-    margin-top: var(--spacing-padding-small);
-    color: var(--color-text-secondary);
-    font-size: var(--font-size-caption);
-    font-weight: var(--font-weight-medium);
-    line-height: var(--line-height-tight);
-    white-space: nowrap;
+.widgetAddOverlay {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    background: transparent;
+    border: 0;
+    border-radius: var(--radius-small);
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.widgetAddOverlay:focus-visible {
+    outline: 2px solid var(--blue-500);
+    outline-offset: 2px;
 }
 
 .widgetEmptyState h3 {
@@ -905,7 +928,7 @@
 
 .sidebarItem:focus-visible,
 .githubLink:focus-visible {
-    outline: 2px solid var(--blue-500);
+    outline: 2px solid var(--settings-control-accent, var(--blue-500));
     outline-offset: -2px;
 }
 

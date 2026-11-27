@@ -7,6 +7,9 @@ import { CLOCK_WIDGET_CORNER_RADIUS, CLOCK_WIDGET_SIZE, ClockWidget } from '@/fe
 import { ANALOG_CLOCK_WIDGET_CORNER_RADIUS, ANALOG_CLOCK_WIDGET_SIZE, AnalogClockWidget } from '@/features/shelf/components/ZenShelf/AnalogClockWidget';
 import { WIDGET_SIZE } from '@/features/shelf/components/ZenShelf/widgets/WidgetFrame';
 import { CalendarWidget } from '@/features/shelf/components/ZenShelf/widgets/CalendarWidget';
+import { DateClockWidget } from '@/features/shelf/components/ZenShelf/widgets/DateClockWidget';
+import { FlipClockWidget } from '@/features/shelf/components/ZenShelf/widgets/FlipClockWidget';
+import { ShakeClockWidget } from '@/features/shelf/components/ZenShelf/widgets/ShakeClockWidget';
 import { FocusWidget } from '@/features/shelf/components/ZenShelf/widgets/FocusWidget';
 import { CountdownWidget } from '@/features/shelf/components/ZenShelf/widgets/CountdownWidget';
 import { GRADIENT_PRESETS } from '@/features/theme/constants/gradients';
@@ -40,14 +43,8 @@ const SETTINGS_SECTION_HEIGHT = 42;
 const SETTINGS_PANEL_CORNER_RADIUS = 22;
 const SETTINGS_CONNECTOR_RADIUS = 8;
 const SETTINGS_CORNER_MORPH_DISTANCE = SETTINGS_PANEL_CORNER_RADIUS + SETTINGS_CONNECTOR_RADIUS;
-// The card's inner width is 100px at the modal's desktop width. Keep the
-// outlined preview at 84px (78px content + 3px outline on each side), so the
-// 8px card padding reads equally on every edge.
-const WIDGET_PREVIEW_CONTENT_SIZE = 78;
+const WIDGET_PREVIEW_CONTENT_SIZE = 90;
 const WIDGET_PREVIEW_OUTLINE_WIDTH = 3;
-const PRODUCTIVITY_WIDGET_PREVIEW_SCALE = WIDGET_PREVIEW_CONTENT_SIZE / WIDGET_SIZE;
-const CLOCK_WIDGET_PREVIEW_SCALE = WIDGET_PREVIEW_CONTENT_SIZE / CLOCK_WIDGET_SIZE;
-const CLOCK_WIDGET_PREVIEW_CORNER_RADIUS = CLOCK_WIDGET_CORNER_RADIUS;
 
 const setSurfaceGeometry = (surface: HTMLDivElement, offset: number) => {
     // When both vertical radii no longer fit in the available distance, shrink
@@ -60,11 +57,16 @@ const setSurfaceGeometry = (surface: HTMLDivElement, offset: number) => {
 
 const WidgetPreview: React.FC<{
     size: number;
-    defaultScale: number;
+    addLabel: string;
+    onAdd: () => void;
     children: (scale: number) => React.ReactNode;
-}> = ({ size, defaultScale, children }) => {
-    const previewRef = useRef<HTMLSpanElement>(null);
+}> = ({ size, addLabel, onAdd, children }) => {
+    const previewRef = useRef<HTMLDivElement>(null);
     const [previewWidth, setPreviewWidth] = useState(0);
+    const [rotation] = useState(() => {
+        const direction = Math.random() < 0.5 ? -1 : 1;
+        return direction * (1.5 + Math.random() * 1.5);
+    });
 
     useLayoutEffect(() => {
         const preview = previewRef.current;
@@ -78,9 +80,15 @@ const WidgetPreview: React.FC<{
 
     const scale = previewWidth > 0
         ? Math.max(0.05, (previewWidth - WIDGET_PREVIEW_OUTLINE_WIDTH * 2) / size)
-        : defaultScale;
+        : WIDGET_PREVIEW_CONTENT_SIZE / size;
 
-    return <span ref={previewRef} className={styles.widgetPreview} aria-hidden="true">{children(scale)}</span>;
+    return (
+        <div ref={previewRef} className={styles.widgetPreview}
+            style={{ '--widget-preview-rotation': `${rotation}deg` } as React.CSSProperties}>
+            <div className={styles.widgetPreviewContent} aria-hidden="true">{children(scale)}</div>
+            <button type="button" className={styles.widgetAddOverlay} onClick={onAdd} aria-label={addLabel} />
+        </div>
+    );
 };
 
 // 简单的权限切换组件
@@ -230,6 +238,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
 
     // 确定我们是处于“默认”模式还是“浅色/深色”模式的逻辑
     const isDefaultTheme = theme === 'default' && !followSystem;
+    const activeColorId = (isDefaultTheme ? gradientId : solidId || gradientId) || 'theme-default';
 
     // 注意：纹理仅在非默认主题中显示（在 ThemeContext 中处理）
     // 我们不再在切换到默认主题时重置纹理，这样它就可以被记住
@@ -394,7 +403,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
         }
     }, [onClose]);
 
-    const handleAddProductivityWidget = (widgetType: 'calendar' | 'focus' | 'countdown') => {
+    const handleAddProductivityWidget = (widgetType: 'dateClock' | 'flipClock' | 'shakeClock' | 'calendar' | 'focus' | 'countdown') => {
         const referenceScale = window.innerWidth / 1920;
         addSticker({ type: 'widget', widgetType, content: widgetType,
             x: Math.max(20, (window.innerWidth - WIDGET_SIZE) / 2) / referenceScale,
@@ -594,14 +603,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
 
                                         <div className={styles.iconContainer}>
                                             <div className={styles.themeGroupContainer}>
-                                                <div className={styles.highlightBackground} style={highlightStyle} />
-                                                <button className={styles.themeGroupOption} onClick={handleToggleFollowSystem} title={t.settings.followSystem}>
+                                                <div className={styles.highlightBackground} style={highlightStyle} aria-hidden="true" />
+                                                <button className={styles.themeGroupOption} onClick={handleToggleFollowSystem} title={t.settings.followSystem} aria-pressed={followSystem}>
                                                     <img src={autoIcon} alt={t.settings.followSystem} width={24} height={24} />
                                                 </button>
-                                                <button className={styles.themeGroupOption} onClick={() => handleThemeSelect('light')} title={t.settings.lightTheme}>
+                                                <button className={styles.themeGroupOption} onClick={() => handleThemeSelect('light')} title={t.settings.lightTheme} aria-pressed={activeIndex === 1}>
                                                     <img src={lightIcon} alt={t.settings.lightTheme} width={24} height={24} />
                                                 </button>
-                                                <button className={styles.themeGroupOption} onClick={() => handleThemeSelect('dark')} title={t.settings.darkTheme}>
+                                                <button className={styles.themeGroupOption} onClick={() => handleThemeSelect('dark')} title={t.settings.darkTheme} aria-pressed={activeIndex === 2}>
                                                     <img src={darkIcon} alt={t.settings.darkTheme} width={24} height={24} />
                                                 </button>
                                             </div>
@@ -609,6 +618,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                                                 className={`${styles.defaultTheme} ${isDefaultTheme ? styles.defaultThemeActive : ''}`}
                                                 onClick={() => handleThemeSelect('default')}
                                                 title={t.settings.defaultTheme}
+                                                aria-pressed={isDefaultTheme}
                                             >
                                                 <img src={defaultIcon} alt={t.settings.defaultTheme} width={24} height={24} />
                                             </button>
@@ -657,23 +667,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                                                     displayColor = isDarkTheme && 'solidDark' in preset ? preset.solidDark : preset.solid;
                                                 }
 
-                                                const currentActiveId = isDefaultTheme ? gradientId : (solidId || gradientId);
-                                                const isActive = !wallpaper && currentActiveId === preset.id;
+                                                const isActive = !wallpaper && activeColorId === preset.id;
                                                 return (
                                                     <button
                                                         key={preset.id}
                                                         className={`${styles.colorOption} ${isActive ? styles.colorOptionActive : ''}`}
                                                         onClick={() => handleGradientSelect(preset.id)}
                                                         title={language === 'en' ? preset.nameEn : preset.name}
+                                                        aria-pressed={isActive}
                                                         style={{ background: displayColor }}
                                                     >
                                                         {isThemeDefault && (
                                                             <img
                                                                 src={asteriskIcon}
-                                                                alt={t.settings.defaultTheme}
+                                                                alt=""
                                                                 width={24}
                                                                 height={24}
-                                                                style={{ filter: (theme === 'dark' || (followSystem && systemTheme === 'dark')) ? 'invert(1)' : 'none' }}
                                                             />
                                                         )}
                                                     </button>
@@ -826,48 +835,42 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                                             <p>{t.settings.widgetsDescription}</p>
                                         </div>
                                         <div className={styles.widgetList}>
-                                            <div className={`${styles.widgetCard} ${styles.productivityCard}`}>
-                                                <WidgetPreview size={WIDGET_SIZE} defaultScale={PRODUCTIVITY_WIDGET_PREVIEW_SCALE}>{scale => <CalendarWidget preview scale={scale} />}</WidgetPreview>
-                                                <span className={styles.widgetCardName}>{t.settings.calendarWidget}</span>
-                                                <button type="button" className={styles.widgetAddOverlay} onClick={() => handleAddProductivityWidget('calendar')} aria-label={t.settings.addCalendarWidget} />
-                                            </div>
-                                            <div className={`${styles.widgetCard} ${styles.productivityCard}`}>
-                                                <WidgetPreview size={WIDGET_SIZE} defaultScale={PRODUCTIVITY_WIDGET_PREVIEW_SCALE}>{scale => <FocusWidget preview scale={scale} />}</WidgetPreview>
-                                                <span className={styles.widgetCardName}>{t.settings.focusWidget}</span>
-                                                <button type="button" className={styles.widgetAddOverlay} onClick={() => handleAddProductivityWidget('focus')} aria-label={t.settings.addFocusWidget} />
-                                            </div>
-                                            <div className={`${styles.widgetCard} ${styles.productivityCard}`}>
-                                                <WidgetPreview size={WIDGET_SIZE} defaultScale={PRODUCTIVITY_WIDGET_PREVIEW_SCALE}>{scale => <CountdownWidget preview scale={scale} />}</WidgetPreview>
-                                                <span className={styles.widgetCardName}>{t.settings.countdownWidget}</span>
-                                                <button type="button" className={styles.widgetAddOverlay} onClick={() => handleAddProductivityWidget('countdown')} aria-label={t.settings.addCountdownWidget} />
-                                            </div>
-                                            <button
-                                                type="button"
-                                                className={styles.widgetCard}
-                                                onClick={handleAddClockWidget}
-                                                aria-label={t.settings.addClockWidget}
-                                            >
-                                                <WidgetPreview size={CLOCK_WIDGET_SIZE} defaultScale={CLOCK_WIDGET_PREVIEW_SCALE}>{scale => <ClockWidget scale={scale} cornerRadius={CLOCK_WIDGET_PREVIEW_CORNER_RADIUS} />}</WidgetPreview>
-                                                <span className={styles.widgetCardName}>{t.settings.clockWidget}</span>
-                                            </button>
-                                            <button
-                                                type="button"
-                                                className={styles.widgetCard}
-                                                onClick={handleAddAnalogClockWidget}
-                                                aria-label={t.settings.addAnalogClockWidget}
-                                            >
-                                                <WidgetPreview size={ANALOG_CLOCK_WIDGET_SIZE} defaultScale={CLOCK_WIDGET_PREVIEW_SCALE}>{scale => <AnalogClockWidget scale={scale} cornerRadius={ANALOG_CLOCK_WIDGET_CORNER_RADIUS} />}</WidgetPreview>
-                                                <span className={styles.widgetCardName}>{t.settings.analogClockWidget}</span>
-                                            </button>
-                                            <button
-                                                type="button"
-                                                className={styles.widgetCard}
-                                                onClick={handleAddRoundedAnalogClockWidget}
-                                                aria-label={t.settings.addRoundedAnalogClockWidget}
-                                            >
-                                                <WidgetPreview size={ANALOG_CLOCK_WIDGET_SIZE} defaultScale={CLOCK_WIDGET_PREVIEW_SCALE}>{scale => <AnalogClockWidget scale={scale} shape="roundedSquare" cornerRadius={ANALOG_CLOCK_WIDGET_CORNER_RADIUS} />}</WidgetPreview>
-                                                <span className={styles.widgetCardName}>{t.settings.roundedAnalogClockWidget}</span>
-                                            </button>
+                                            <WidgetPreview size={WIDGET_SIZE} addLabel={t.settings.addDateClockWidget}
+                                                onAdd={() => handleAddProductivityWidget('dateClock')}>
+                                                {scale => <DateClockWidget preview scale={scale} />}
+                                            </WidgetPreview>
+                                            <WidgetPreview size={WIDGET_SIZE} addLabel={t.settings.addCalendarWidget}
+                                                onAdd={() => handleAddProductivityWidget('calendar')}>
+                                                {scale => <CalendarWidget preview scale={scale} />}
+                                            </WidgetPreview>
+                                            <WidgetPreview size={WIDGET_SIZE} addLabel={t.settings.addFocusWidget}
+                                                onAdd={() => handleAddProductivityWidget('focus')}>
+                                                {scale => <FocusWidget preview scale={scale} />}
+                                            </WidgetPreview>
+                                            <WidgetPreview size={WIDGET_SIZE} addLabel={t.settings.addCountdownWidget}
+                                                onAdd={() => handleAddProductivityWidget('countdown')}>
+                                                {scale => <CountdownWidget preview scale={scale} />}
+                                            </WidgetPreview>
+                                            <WidgetPreview size={CLOCK_WIDGET_SIZE} addLabel={t.settings.addClockWidget}
+                                                onAdd={handleAddClockWidget}>
+                                                {scale => <ClockWidget scale={scale} cornerRadius={CLOCK_WIDGET_CORNER_RADIUS} />}
+                                            </WidgetPreview>
+                                            <WidgetPreview size={ANALOG_CLOCK_WIDGET_SIZE} addLabel={t.settings.addAnalogClockWidget}
+                                                onAdd={handleAddAnalogClockWidget}>
+                                                {scale => <AnalogClockWidget scale={scale} cornerRadius={ANALOG_CLOCK_WIDGET_CORNER_RADIUS} />}
+                                            </WidgetPreview>
+                                            <WidgetPreview size={ANALOG_CLOCK_WIDGET_SIZE} addLabel={t.settings.addRoundedAnalogClockWidget}
+                                                onAdd={handleAddRoundedAnalogClockWidget}>
+                                                {scale => <AnalogClockWidget scale={scale} shape="roundedSquare" cornerRadius={ANALOG_CLOCK_WIDGET_CORNER_RADIUS} />}
+                                            </WidgetPreview>
+                                            <WidgetPreview size={WIDGET_SIZE} addLabel={t.settings.addFlipClockWidget}
+                                                onAdd={() => handleAddProductivityWidget('flipClock')}>
+                                                {scale => <FlipClockWidget preview scale={scale} />}
+                                            </WidgetPreview>
+                                            <WidgetPreview size={WIDGET_SIZE} addLabel={t.settings.addShakeClockWidget}
+                                                onAdd={() => handleAddProductivityWidget('shakeClock')}>
+                                                {scale => <ShakeClockWidget preview scale={scale} />}
+                                            </WidgetPreview>
                                         </div>
                                     </>
                                 )}

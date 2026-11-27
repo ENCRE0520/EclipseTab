@@ -30,7 +30,7 @@ export function useWidgetNow(interval: number, preview = false) {
  */
 export function WidgetFrame({ children, scale = 1, preview = false, label, tone }: {
     children: React.ReactNode; scale?: number; preview?: boolean;
-    label: string; tone: 'calendar' | 'focus' | 'countdown';
+    label: string; tone: 'calendar' | 'dateClock' | 'flipClock' | 'shakeClock' | 'focus' | 'countdown';
 }) {
     const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1;
     const outer = WIDGET_SIZE * safeScale;

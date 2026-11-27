@@ -5,14 +5,23 @@ import styles from './Widgets.module.css';
 
 export function CalendarWidget({ scale = 1, preview = false }: { scale?: number; preview?: boolean }) {
     const { language } = useLanguage();
+    const now = useWidgetNow(1000, preview);
+    return (
+        <WidgetFrame scale={scale} preview={preview} tone="calendar" label={language === 'zh' ? '日期与日历' : 'Calendar'}>
+            <CalendarGrid now={now} />
+        </WidgetFrame>
+    );
+}
+
+export function CalendarGrid({ now }: { now: Date }) {
+    const { language } = useLanguage();
     const zh = language === 'zh';
     const locale = zh ? 'zh-CN' : 'en-US';
-    const now = useWidgetNow(1000, preview);
     const month = new Date(now.getFullYear(), now.getMonth(), 1);
     const first = (month.getDay() + 6) % 7;
     const length = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
     return (
-        <WidgetFrame scale={scale} preview={preview} tone="calendar" label={zh ? '日期与日历' : 'Calendar'}>
+        <>
             <div className={styles.weekdays} aria-hidden="true">
                 {(zh ? ['一', '二', '三', '四', '五', '六', '日'] : ['M', 'T', 'W', 'T', 'F', 'S', 'S']).map((day, index) => <span key={index}>{day}</span>)}
             </div>
@@ -27,6 +36,6 @@ export function CalendarWidget({ scale = 1, preview = false }: { scale?: number;
                         aria-current={isToday ? 'date' : undefined}>{day}</span>;
                 })}
             </div>
-        </WidgetFrame>
+        </>
     );
 }

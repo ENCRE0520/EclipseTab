@@ -13,6 +13,12 @@ interface Translations {
         dataDescription: string;
         widgets: string;
         widgetsDescription: string;
+        dateClockWidget: string;
+        addDateClockWidget: string;
+        flipClockWidget: string;
+        addFlipClockWidget: string;
+        shakeClockWidget: string;
+        addShakeClockWidget: string;
         calendarWidget: string;
         addCalendarWidget: string;
         focusWidget: string;
@@ -125,6 +131,17 @@ interface Translations {
         fromBookmarks: string;
         fromBookmarksDesc: string;
         aiGenerate: string;
+        aiDescription: string;
+        manual: string;
+        manualDescription: string;
+        addCard: string;
+        addTo: string;
+        back: string;
+        close: string;
+        loading: string;
+        copyFailed: string;
+        discardDrafts: string;
+        removeCard: string;
         aiStep1: string;
         aiStep2: string;
         aiStep3: string;
@@ -185,6 +202,12 @@ const translations: Record<Language, Translations> = {
             dataDescription: 'Cloud sync and local backup',
             widgets: 'Widgets',
             widgetsDescription: 'Add and arrange widgets on your new tab page',
+            dateClockWidget: 'Clock & Date',
+            addDateClockWidget: 'Add clock and date',
+            flipClockWidget: 'Flip clock',
+            addFlipClockWidget: 'Add flip clock',
+            shakeClockWidget: 'Shake clock',
+            addShakeClockWidget: 'Add shake clock',
             calendarWidget: 'Calendar',
             addCalendarWidget: 'Add calendar',
             focusWidget: 'Focus timer',
@@ -299,7 +322,18 @@ const translations: Record<Language, Translations> = {
             title: 'Batch Import',
             fromBookmarks: 'Import from Bookmarks',
             fromBookmarksDesc: 'Select bookmarks from your browser to import',
-            aiGenerate: 'AI Generate Space',
+            aiGenerate: 'Generate a space with AI',
+            aiDescription: 'Copy a prompt and import the AI-generated JSON as a new space.',
+            manual: 'Enter items manually',
+            manualDescription: 'Add multiple icons by hand. You can leave the website address blank.',
+            addCard: 'Add another item',
+            addTo: 'Add to',
+            back: 'Back to import methods',
+            close: 'Close batch import',
+            loading: 'Loading…',
+            copyFailed: 'The prompt could not be copied. Try again.',
+            discardDrafts: 'Importing this space will close batch import and discard the current icon drafts. Continue?',
+            removeCard: 'Remove item {index}',
             aiStep1: 'Copy the prompt below',
             aiStep2: 'Paste into any AI tool, add your website names',
             aiStep3: 'Import the generated JSON file',
@@ -308,7 +342,7 @@ const translations: Record<Language, Translations> = {
             importJson: 'Import JSON',
             addAll: 'Add All',
             selected: 'Selected',
-            importSelected: 'Import',
+            importSelected: 'Add to list',
             noBookmarks: 'No bookmarks found',
             bookmarkPermissionDenied: 'Bookmark permission denied',
             bookmarkApiUnavailable: 'Bookmark API not available',
@@ -355,6 +389,12 @@ const translations: Record<Language, Translations> = {
             dataDescription: '云端同步与本地备份',
             widgets: '小组件',
             widgetsDescription: '添加并排列新标签页中的小组件',
+            dateClockWidget: '时钟日历',
+            addDateClockWidget: '添加时钟日历',
+            flipClockWidget: '翻页时钟',
+            addFlipClockWidget: '添加翻页时钟',
+            shakeClockWidget: '摇摇时钟',
+            addShakeClockWidget: '添加摇摇时钟',
             calendarWidget: '日历',
             addCalendarWidget: '添加日期与日历',
             focusWidget: '专注计时',
@@ -470,6 +510,17 @@ const translations: Record<Language, Translations> = {
             fromBookmarks: '从书签导入',
             fromBookmarksDesc: '从浏览器书签中选择要导入的网站',
             aiGenerate: 'AI 生成空间',
+            aiDescription: '复制提示词，将 AI 生成的 JSON 导入为新空间。',
+            manual: '逐个手动输入',
+            manualDescription: '逐项填写名称和图标，网址可先留空。',
+            addCard: '新增一项',
+            addTo: '添加到',
+            back: '返回导入方式',
+            close: '关闭批量导入',
+            loading: '正在加载…',
+            copyFailed: '复制提示词失败，请重试。',
+            discardDrafts: '导入新空间会关闭批量导入页，并清除未提交的图标。继续导入吗？',
+            removeCard: '移除第 {index} 项',
             aiStep1: '复制下方提示词',
             aiStep2: '粘贴到任意 AI 工具，输入你想添加的网站名称',
             aiStep3: '将 AI 生成的 JSON 文件导入即可',
@@ -478,7 +529,7 @@ const translations: Record<Language, Translations> = {
             importJson: '导入 JSON',
             addAll: '全部添加',
             selected: '已选择',
-            importSelected: '导入',
+            importSelected: '加入清单',
             noBookmarks: '未找到书签',
             bookmarkPermissionDenied: '书签权限被拒绝',
             bookmarkApiUnavailable: '书签 API 不可用',

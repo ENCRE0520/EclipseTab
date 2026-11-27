@@ -35,7 +35,7 @@ export function useAutoSync() {
             if (debounceRef.current > 0 && Date.now() - debounceRef.current >= 5000) {
                 debounceRef.current = 0;
                 lastFpRef.current = '';
-                uploadToCloud();
+                uploadToCloud(false);
             }
         }, 5000);
 

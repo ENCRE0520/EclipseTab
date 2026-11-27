@@ -14,8 +14,7 @@
   font-weight: var(--font-weight-medium);
   font-size: var(--font-size-small);
   line-height: var(--line-height-none);
-  color: var(--color-text-primary);
-  opacity: var(--opacity-muted);
+  color: var(--color-text-secondary);
   white-space: nowrap;
   padding: var(--spacing-padding-extrasmall);
   margin: 0;

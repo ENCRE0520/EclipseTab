@@ -2,3 +2,7 @@
 node_modules/
 # 忽略 Mac 系统文件
 .DS_Store
+# 扩展商店发布压缩包
+release/
+# 编辑器 / 工具配置
+.workbuddy/

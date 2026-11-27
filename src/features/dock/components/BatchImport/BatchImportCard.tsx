@@ -33,23 +33,12 @@ export const BatchImportCard: React.FC<BatchImportCardProps> = ({
     const [iconPreviewUrl, setIconPreviewUrl] = useState('');
     const [isFetchingIcon, setIsFetchingIcon] = useState(false);
     const [isRemoving, setIsRemoving] = useState(false);
-    const [isEntering, setIsEntering] = useState(true);
     const fileInputRef = useRef<HTMLInputElement>(null);
-    const wrapperRef = useRef<HTMLDivElement>(null);
     // 用于防抖的计时器
     const debounceTimerRef = useRef<ReturnType<typeof setTimeout>>();
     // 保持最新的 data 引用，避免异步回调中的闭包陈旧问题
     const dataRef = useRef(data);
     dataRef.current = data;
-
-    // 入场动画：挂载时先设置初始状态，下一帧移除
-    useEffect(() => {
-        requestAnimationFrame(() => {
-            requestAnimationFrame(() => {
-                setIsEntering(false);
-            });
-        });
-    }, []);
 
     // 组件卸载时清理防抖计时器
     useEffect(() => {
@@ -62,7 +51,8 @@ export const BatchImportCard: React.FC<BatchImportCardProps> = ({
 
     const handleRemove = useCallback(() => {
         setIsRemoving(true);
-        setTimeout(() => onRemove(data.id), 300);
+        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) onRemove(data.id);
+        else setTimeout(() => onRemove(data.id), 300);
     }, [data.id, onRemove]);
 
     // 解析 icon 为可预览的 URL
@@ -167,16 +157,13 @@ export const BatchImportCard: React.FC<BatchImportCardProps> = ({
     };
 
     return (
-        <div
-            ref={wrapperRef}
-            className={`${styles.cardWrapper} ${isRemoving ? styles.removing : ''}`}
-            style={isEntering ? { opacity: 0, transform: 'scale(0.92)' } : undefined}
-        >
+        <div className={`${styles.cardWrapper} ${isRemoving ? styles.removing : ''}`}>
             <div className={styles.card}>
                 <div className={styles.cardHeader}>
                     <span>#{index + 1}</span>
                     {canRemove && (
-                        <button className={styles.cardRemove} onClick={handleRemove}>
+                        <button type="button" className={styles.cardRemove} onClick={handleRemove} disabled={isRemoving}
+                            aria-label={t.batchImport.removeCard.replace('{index}', String(index + 1))}>
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
                                 <path d="M18 6L6 18M6 6l12 12" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
                             </svg>
@@ -186,9 +173,11 @@ export const BatchImportCard: React.FC<BatchImportCardProps> = ({
                 <div className={styles.cardDivider} />
 
                 <div className={styles.formGroup}>
-                    <label className={styles.label}>{t.modal.address}</label>
+                    <label className={styles.label} htmlFor={`${data.id}-url`}>{t.modal.address}</label>
                     <input
                         type="text"
+                        inputMode="url"
+                        id={`${data.id}-url`}
                         className={styles.input}
                         value={data.url}
                         onChange={e => handleUrlChange(e.target.value)}
@@ -197,18 +186,19 @@ export const BatchImportCard: React.FC<BatchImportCardProps> = ({
                 </div>
 
                 <div className={styles.formGroup}>
-                    <label className={styles.label}>{t.modal.name}</label>
+                    <label className={styles.label} htmlFor={`${data.id}-name`}>{t.modal.name}</label>
                     <input
                         type="text"
+                        id={`${data.id}-name`}
                         className={styles.input}
                         value={data.name}
                         onChange={e => onChange(data.id, { name: e.target.value })}
-                        placeholder="Name"
+                        placeholder={t.modal.name}
                     />
                 </div>
 
                 <div className={styles.formGroup}>
-                    <label className={styles.label}>{t.modal.icon}</label>
+                    <span className={styles.label}>{t.modal.icon}</span>
                     <div className={styles.iconSection}>
                         <input
                             ref={fileInputRef}

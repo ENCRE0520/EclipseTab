@@ -7,6 +7,10 @@ import { ZenShelfProvider } from './features/shelf/context/ZenShelfContext';
 import { LanguageProvider } from './shared/context/LanguageContext';
 import './shared/styles/global.css';
 
+if (/\bMacintosh\b/.test(navigator.userAgent)) {
+  document.documentElement.dataset.widgetFontPlatform = 'mac';
+}
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <ThemeProvider>
     <SpacesProvider>

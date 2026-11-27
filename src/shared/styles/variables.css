@@ -1,21 +1,26 @@
 /* Design System Variables  */
 
-/* 小组件数字兜底字体（Roboto Flex 静态子集，SIL OFL 1.1，见 assets/fonts/RobotoFlex-OFL.txt）。
-   仅含数字与 + - . :，用于没有 SF Pro 的平台；字宽与墨量已按 SF Pro 校准（wght 480）。 */
+/* 小组件共用离线可变字体，许可见 public/font-licenses。 */
 @font-face {
-  font-family: 'Widget Digits';
-  src: url('../../assets/fonts/widget-digits.woff2') format('woff2');
-  font-weight: 100 900;
+  font-family: 'Widget Roboto Flex';
+  src: url('../../assets/fonts/widget-latin.woff2') format('woff2');
+  font-weight: 400 700;
+  font-stretch: 25% 100%;
   font-style: normal;
-  font-display: swap;
+  font-display: block;
+  unicode-range: U+0020-007E, U+00A0, U+2013-2014, U+2018-2019, U+201C-201D, U+2026;
 }
 
 @font-face {
-  font-family: 'Widget Clock Digits';
-  src: url('../../assets/fonts/widget-clock-digits.woff2') format('woff2');
-  font-weight: 100 900;
+  font-family: 'Eclipse Widget Sans';
+  src: url('../../assets/fonts/widget-text.woff2') format('woff2');
+  font-weight: 400 700;
   font-style: normal;
-  font-display: swap;
+  font-display: block;
+  /* 以原 Mac 样式的 Helvetica Neue Medium 行度量校准基线。 */
+  ascent-override: 97.5%;
+  descent-override: 21.7%;
+  line-gap-override: 2.9%;
 }
 
 :root {
@@ -137,12 +142,10 @@
   /* 定义统一的字体族、字重、字号和行高 */
   --font-family: 'Bricolage Grotesque', sans-serif;
 
-  /* 小组件字体：Mac 系统字体优先；Windows / Linux 使用内置 Roboto Flex 子集兜底。
-     数字子集按 SF Pro 实测字宽校准（正文数字 wdth 46.5、时钟 wdth 48.7），
-     正文拉丁回退 Google Sans Flex，中文回退 Noto Sans SC 以补上 Windows 缺失的 Medium 字重。 */
-  --widget-number-font: 'SF Pro', 'Widget Digits', 'Google Sans Flex', 'Avenir Next Condensed', 'Helvetica Neue Condensed', 'Arial Narrow', sans-serif;
-  --widget-clock-font: 'SF Pro', 'Widget Clock Digits', 'Google Sans Flex', 'Avenir Next Condensed', 'Arial Narrow', sans-serif;
-  --widget-text-font: 'Helvetica Neue', 'Google Sans Flex', 'Segoe UI', Helvetica, Arial, 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
+  /* 字体子集覆盖固定中英文文案。用户输入的其他字符使用系统回退。 */
+  --widget-text-font: 'Widget Roboto Flex', 'Eclipse Widget Sans', system-ui, sans-serif;
+  --widget-display-axes: 'wdth' 35, 'opsz' 96;
+  --widget-flip-axes: 'wdth' 43, 'opsz' 96;
   --font-weight-regular: 400;
   --font-weight-medium: 500;
   --font-weight-semibold: 600;
@@ -266,6 +269,12 @@
   --translate-hover: -4px;
 }
 
+/* macOS 由浏览器调用系统 SF Pro，汉字随系统字体回退。 */
+:root[data-widget-font-platform="mac"] {
+  --widget-text-font: system-ui, sans-serif;
+  --widget-flip-axes: 'wdth' 39, 'opsz' 96;
+}
+
 /* ===== 亮色主题 ===== */
 /* 覆盖默认主题的颜色变量 */
 [data-theme="light"] {
@@ -317,6 +326,18 @@
   --shadow-small-filter: 0px 0px 8px rgba(0, 0, 0, 0.4);
   --shadow-medium: 0px 4px 16px 0px rgba(0, 0, 0, 0.5);
   --shadow-combined: 0px 4px 16px 0px rgba(0, 0, 0, 0.5), 0px 0px 8px 0px rgba(0, 0, 0, 0.4);
+}
+
+/* 浅色磨砂底色、内层高光和深色文字配对，减少对壁纸亮度的依赖。 */
+[data-theme="default"] {
+  --color-glass-surface: var(--white-alpha-60);
+  --color-glass-layer: var(--white-alpha-20);
+  --color-glass-raised: var(--white-alpha-70);
+  --color-glass-text: var(--gray-950);
+  --color-glass-muted: var(--gray-800);
+  --color-sticker-stroke: var(--color-glass-raised);
+  /* 25% 白色叠在 60% 磨砂底上，与原来 70% 的描边等效。 */
+  --color-widget-border: rgb(255 255 255 / 25%);
 }
 
 /* ===== 默认主题（浅色背景） ===== */

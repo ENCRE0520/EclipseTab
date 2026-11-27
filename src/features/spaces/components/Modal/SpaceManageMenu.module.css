@@ -15,8 +15,7 @@
     font-size: var(--font-size-small);
     padding: var(--spacing-padding-extrasmall);
     line-height: var(--line-height-none);
-    color: var(--color-text-primary);
-    opacity: var(--opacity-muted);
+    color: var(--color-text-secondary);
     white-space: nowrap;
     margin: 0;
 }
@@ -101,19 +100,13 @@
     width: var(--icon-size-xs);
     height: var(--icon-size-xs);
     flex-shrink: 0;
-    /* 使用 mask-image 技术，让 background-color 决定图标颜色 */
-    background-color: var(--color-text-primary);
+    background-color: currentColor;
     -webkit-mask-size: contain;
     mask-size: contain;
     -webkit-mask-repeat: no-repeat;
     mask-repeat: no-repeat;
     -webkit-mask-position: center;
     mask-position: center;
-}
-
-/* 危险操作图标 - 红色 */
-.danger .icon {
-    background-color: var(--color-danger-soft);
 }
 
 /* Emoji 图标样式 */
@@ -142,8 +135,7 @@
     font-weight: var(--font-weight-medium);
     font-size: var(--font-size-small);
     line-height: var(--line-height-none);
-    color: var(--color-text-primary);
-    opacity: var(--opacity-muted);
+    color: var(--color-text-secondary);
 }
 
 /* 重命名输入区域包装 */
@@ -206,6 +198,11 @@
 .confirmButton:disabled {
     opacity: var(--opacity-subtle);
     cursor: not-allowed;
+}
+
+[data-theme='default'] .menu :is(.menuItem, .confirmButton):disabled {
+    color: var(--gray-600);
+    opacity: 1;
 }
 
 /* @supports: superellipse(1.5) 浏览器使用放大圆角 */
