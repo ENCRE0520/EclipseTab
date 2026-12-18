@@ -1,5 +1,6 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { WIDGET_CORNER_RADIUS, WIDGET_SIZE } from './widgets/WidgetFrame';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useLanguage } from '@/shared/context/LanguageContext';
+import { WIDGET_CORNER_RADIUS, WIDGET_SIZE, useWidgetMinute } from './widgets/WidgetFrame';
 import styles from './ZenShelf.module.css';
 
 export const CLOCK_WIDGET_SIZE = 212;
@@ -11,40 +12,48 @@ const formatTime = (date: Date): string => (
     `${date.getHours().toString().padStart(2, '0')}:${date.getMinutes().toString().padStart(2, '0')}`
 );
 
-export const ClockWidget: React.FC<{ scale?: number; cornerRadius?: number }> = ({ scale = 1, cornerRadius = CLOCK_WIDGET_CORNER_RADIUS }) => {
-    const [time, setTime] = useState(() => formatTime(new Date()));
+export const ClockWidget: React.FC<{ scale?: number; cornerRadius?: number; preview?: boolean }> = ({
+    scale = 1,
+    cornerRadius = CLOCK_WIDGET_CORNER_RADIUS,
+    preview = false,
+}) => {
+    const { language } = useLanguage();
+    const now = useWidgetMinute(preview);
+    const time = formatTime(now);
     const [horizontalScale, setHorizontalScale] = useState(CLOCK_HORIZONTAL_SCALE);
     const clockFaceRef = useRef<HTMLDivElement>(null);
     const clockTimeRef = useRef<HTMLSpanElement>(null);
+    const scaleRef = useRef(scale);
+    scaleRef.current = scale;
 
-    useEffect(() => {
-        const updateTime = () => setTime(formatTime(new Date()));
-        const timer = window.setInterval(updateTime, 1000);
-        return () => window.clearInterval(timer);
+    const fitClockTime = useCallback(() => {
+        if (!clockFaceRef.current || !clockTimeRef.current) return;
+
+        const availableWidth = clockFaceRef.current.clientWidth - CLOCK_HORIZONTAL_INSET * 2 * scaleRef.current;
+        const intrinsicWidth = clockTimeRef.current.offsetWidth;
+        if (intrinsicWidth <= 0) return;
+
+        const fittedScale = Math.min(CLOCK_HORIZONTAL_SCALE, availableWidth / intrinsicWidth);
+        setHorizontalScale(Math.max(0, fittedScale));
     }, []);
 
     useLayoutEffect(() => {
+        fitClockTime();
+    }, [scale, time, fitClockTime]);
+
+    useEffect(() => {
         let cancelled = false;
-
-        const fitClockTime = () => {
-            if (cancelled || !clockFaceRef.current || !clockTimeRef.current) return;
-
-            const availableWidth = clockFaceRef.current.clientWidth - CLOCK_HORIZONTAL_INSET * 2 * scale;
-            const intrinsicWidth = clockTimeRef.current.offsetWidth;
-            if (intrinsicWidth <= 0) return;
-
-            const fittedScale = Math.min(CLOCK_HORIZONTAL_SCALE, availableWidth / intrinsicWidth);
-            setHorizontalScale(Math.max(0, fittedScale));
+        const handleFit = () => {
+            if (!cancelled) fitClockTime();
         };
 
-        fitClockTime();
         const fontsReady = document.fonts?.ready;
         if (fontsReady) {
-            fontsReady.then(fitClockTime);
+            fontsReady.then(handleFit);
         }
 
         const resizeObserver = typeof ResizeObserver !== 'undefined'
-            ? new ResizeObserver(fitClockTime)
+            ? new ResizeObserver(handleFit)
             : null;
         if (resizeObserver && clockFaceRef.current) {
             resizeObserver.observe(clockFaceRef.current);
@@ -54,7 +63,7 @@ export const ClockWidget: React.FC<{ scale?: number; cornerRadius?: number }> = 
             cancelled = true;
             resizeObserver?.disconnect();
         };
-    }, [scale, time]);
+    }, [fitClockTime]);
 
     return (
         <div
@@ -67,7 +76,7 @@ export const ClockWidget: React.FC<{ scale?: number; cornerRadius?: number }> = 
                 '--widget-corner-radius': `${cornerRadius}px`,
             } as React.CSSProperties}
             role="timer"
-            aria-label={`Current time ${time}`}
+            aria-label={language === 'zh' ? `当前时间 ${time}` : `Current time ${time}`}
         >
             <div ref={clockFaceRef} className={styles.clockFace}>
                 <span ref={clockTimeRef} className={styles.clockTime}>{time}</span>

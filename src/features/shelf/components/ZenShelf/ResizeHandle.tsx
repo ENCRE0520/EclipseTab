@@ -105,9 +105,14 @@ export function ResizeHandle({ onMouseDown }: { onMouseDown: MouseEventHandler<S
 
             const contour = image ? getComputedStyle(surface) : getComputedStyle(surface, '::before');
             const radiusValue = contour.borderBottomRightRadius;
-            const widgetOutset = image ? 0 : -(parseFloat(contour.right) || 0);
-            // SVG stickers use a 4.5px dilation in the existing outline filter.
-            const outset = image?.classList.contains(styles.svgSticker) ? 4.5 : widgetOutset;
+            // SVG stickers use a 4.5px dilation in the existing outline filter;
+            // regular images use CSS outline, and widgets use ::before outset.
+            const imageOutset = image?.classList.contains(styles.svgSticker)
+                ? 4.5
+                : contour.outlineStyle !== 'none'
+                    ? Math.max(0, (parseFloat(contour.outlineWidth) || 0) + (parseFloat(contour.outlineOffset) || 0))
+                    : 0;
+            const outset = image ? imageOutset : -(parseFloat(contour.right) || 0);
             if (circularImage || radiusValue === '50%') {
                 setPath(circlePath(width, height, outset));
                 return;

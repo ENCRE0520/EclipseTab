@@ -45,6 +45,10 @@ interface Translations {
         lightTheme: string;
         darkTheme: string;
         defaultTheme: string;
+        skyModeDefaultLabel: string;
+        skyModeTooltipInactive: string;
+        skyModeTooltipAuto: string;
+        skyModeTooltipLocked: string;
         noTexture: string;
         confirmDelete: string;
         tabOpeningBehavior: string;
@@ -234,6 +238,10 @@ const translations: Record<Language, Translations> = {
             lightTheme: 'Light Theme',
             darkTheme: 'Dark Theme',
             defaultTheme: 'Default Theme',
+            skyModeDefaultLabel: 'Default',
+            skyModeTooltipInactive: 'Follows time · Click again to switch & lock',
+            skyModeTooltipAuto: 'Following time · Click to switch & lock',
+            skyModeTooltipLocked: 'Locked to {mode} · Click to cycle',
             noTexture: 'No Texture',
             confirmDelete: 'Delete Confirmation',
             tabOpeningBehavior: 'Open Tabs In',
@@ -400,7 +408,7 @@ const translations: Record<Language, Translations> = {
             focusWidget: '专注计时',
             addFocusWidget: '添加专注计时器',
             countdownWidget: '倒数日',
-            addCountdownWidget: '添加倒计时',
+            addCountdownWidget: '添加倒数日',
             clockWidget: '数字时钟',
             addClockWidget: '添加实时时间',
             analogClockWidget: '圆形时钟',
@@ -421,6 +429,10 @@ const translations: Record<Language, Translations> = {
             lightTheme: '浅色模式',
             darkTheme: '深色模式',
             defaultTheme: '默认主题',
+            skyModeDefaultLabel: '默认',
+            skyModeTooltipInactive: '随时间变化 · 再次点击可切换并锁定',
+            skyModeTooltipAuto: '当前跟随时间 · 点击切换并锁定',
+            skyModeTooltipLocked: '已锁定「{mode}」· 点击继续切换',
             noTexture: '无纹理',
             confirmDelete: '删除二次确认',
             tabOpeningBehavior: '新标签页打开',

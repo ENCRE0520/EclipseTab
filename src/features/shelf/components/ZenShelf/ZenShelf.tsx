@@ -357,6 +357,7 @@ export const ZenShelf: React.FC<ZenShelfProps> = ({ onOpenSettings }) => {
     // 处理文本输入提交
     const handleTextSubmit = useCallback((content: string, style?: { color: string; textAlign: 'left' | 'center' | 'right'; fontSize: number }, hasCheckbox?: boolean, linkCard?: LinkCardMetadata, positionOffset = { x: 0, y: 0 }) => {
         if (editingSticker) {
+            const nextHasCheckbox = hasCheckbox !== undefined ? hasCheckbox : editingSticker.hasCheckbox;
             updateSticker(editingSticker.id, {
                 content,
                 x: editingSticker.x + positionOffset.x / viewportScale,
@@ -366,7 +367,8 @@ export const ZenShelf: React.FC<ZenShelfProps> = ({ onOpenSettings }) => {
                     textAlign: style.textAlign,
                     fontSize: style.fontSize,
                 } : editingSticker.style,
-                hasCheckbox: hasCheckbox !== undefined ? hasCheckbox : editingSticker.hasCheckbox,
+                hasCheckbox: nextHasCheckbox,
+                isChecked: nextHasCheckbox ? editingSticker.isChecked : false,
                 linkCard,
             });
         } else if (textInputPos) {
@@ -509,6 +511,7 @@ export const ZenShelf: React.FC<ZenShelfProps> = ({ onOpenSettings }) => {
                     initialText={editingSticker?.content || ''}
                     initialStyle={editingSticker?.style}
                     initialHasCheckbox={editingSticker?.hasCheckbox}
+                    initialIsChecked={editingSticker?.isChecked}
                     initialLinkCard={editingSticker?.linkCard}
                     onSubmit={handleTextSubmit}
                     onCancel={handleTextCancel}

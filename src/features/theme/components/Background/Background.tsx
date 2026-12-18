@@ -1,5 +1,6 @@
 import React from 'react';
 import { useThemeData } from '@/features/theme/context/ThemeContext';
+import { GlobeTexture } from './GlobeTexture';
 import styles from './Background.module.css';
 
 // 辅助函数：从背景值中提取 URL
@@ -19,7 +20,7 @@ const extractWallpaperUrl = (bgValue: string): string | null => {
 };
 
 export const Background: React.FC = () => {
-    const { backgroundBaseValue, backgroundTextureValue, backgroundTextureTileSize, backgroundBlendMode, wallpaperType } = useThemeData();
+    const { backgroundBaseValue, backgroundTextureValue, backgroundTextureTileSize, backgroundGlobeColor, backgroundBlendMode, wallpaperType } = useThemeData();
 
     // ========================================================================
     // 性能优化: 使用递增计数器代替 Date.now() 作为图层 ID
@@ -42,6 +43,13 @@ export const Background: React.FC = () => {
         id: number;
         value: string | null;
         tileSize: string;
+        visible: boolean;
+    }>>([]);
+
+    // 管理地球纹理图层 (交叉淡入淡出)
+    const [globeLayers, setGlobeLayers] = React.useState<Array<{
+        id: number;
+        color: string;
         visible: boolean;
     }>>([]);
 
@@ -129,6 +137,45 @@ export const Background: React.FC = () => {
         };
     }, [backgroundTextureValue, backgroundTextureTileSize]);
 
+    // 3. 处理地球纹理更改 (交叉淡入淡出)
+    React.useEffect(() => {
+        const layerId = getNextLayerId();
+
+        if (!backgroundGlobeColor) {
+            setGlobeLayers(prev => prev.map(l => ({ ...l, visible: false })));
+            const cleanupTimer = setTimeout(() => {
+                setGlobeLayers([]);
+            }, 300);
+            return () => clearTimeout(cleanupTimer);
+        }
+
+        const newLayer = {
+            id: layerId,
+            color: backgroundGlobeColor,
+            visible: false,
+        };
+
+        setGlobeLayers(prev => {
+            const activeLayers = prev.slice(-1);
+            return [...activeLayers, newLayer];
+        });
+
+        const animTimer = setTimeout(() => {
+            setGlobeLayers(prev => prev.map(l =>
+                l.id === layerId ? { ...l, visible: true } : l
+            ));
+        }, 50);
+
+        const cleanupTimer = setTimeout(() => {
+            setGlobeLayers(prev => prev.filter(l => l.id === layerId));
+        }, 300);
+
+        return () => {
+            clearTimeout(animTimer);
+            clearTimeout(cleanupTimer);
+        };
+    }, [backgroundGlobeColor]);
+
     return (
         <div className={styles.container}>
             {/* 基础背景图层 */}
@@ -195,6 +242,24 @@ export const Background: React.FC = () => {
                     />
                 </div>
             ) : null)}
+
+            {/* 圆点地球纹理图层 */}
+            {globeLayers.map((layer) => (
+                <div
+                    key={`globe-${layer.id}`}
+                    className={styles.layerWrapper}
+                    style={{ zIndex: 'var(--z-canvas)', mixBlendMode: backgroundBlendMode as any }}
+                >
+                    <GlobeTexture
+                        color={layer.color}
+                        className={styles.layer}
+                        style={{
+                            opacity: layer.visible ? 1 : 0,
+                            zIndex: layer.id,
+                        }}
+                    />
+                </div>
+            ))}
         </div>
     );
 };

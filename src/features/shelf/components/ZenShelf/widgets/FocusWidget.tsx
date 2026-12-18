@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import chevronLeftIcon from '@/assets/icons/chevron-left.svg';
 import chevronRightIcon from '@/assets/icons/chevron-right.svg';
 import pauseIcon from '@/assets/icons/pause.svg';
@@ -11,6 +11,9 @@ import { FOCUS_DURATION_OPTIONS, focusRemaining } from './widgetTime';
 import styles from './Widgets.module.css';
 
 const DEFAULT_FOCUS: NonNullable<Sticker['focus']> = { mode: 'focus', duration: 1800, remaining: 1800, endsAt: null };
+const DIGIT_EXIT_DURATION = 180;
+const DIGIT_ENTER_DURATION = 240;
+const DIGIT_ENTER_DELAY = 150;
 
 const formatRemaining = (total: number): string => {
     const hours = Math.floor(total / 3600);
@@ -24,10 +27,11 @@ interface CharSlotState {
     char: string;
     prevChar: string;
     isAnimating: boolean;
-    exitDelay: number;
-    enterDelay: number;
-    exitDuration: number;
-    enterDuration: number;
+}
+
+interface LengthTransitionState {
+    from: string;
+    to: string;
 }
 
 function AnimatedTimerDigits({ value, className }: {
@@ -42,15 +46,12 @@ function AnimatedTimerDigits({ value, className }: {
             char,
             prevChar: char,
             isAnimating: false,
-            exitDelay: 0,
-            enterDelay: 0,
-            exitDuration: 150,
-            enterDuration: 150,
         }))
     );
+    const [lengthTransition, setLengthTransition] = useState<LengthTransitionState | null>(null);
     const clearTimerRef = useRef<number>();
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         const prevValue = prevValueRef.current;
         if (value === prevValue) return;
         prevValueRef.current = value;
@@ -63,11 +64,26 @@ function AnimatedTimerDigits({ value, className }: {
         const currChars = value.split('');
         const prevChars = prevValue.split('');
         const lengthChanged = currChars.length !== prevChars.length;
-        let maxDuration = 0;
 
+        if (lengthChanged) {
+            setLengthTransition({ from: prevValue, to: value });
+            setSlots(currChars.map(char => ({
+                char,
+                prevChar: char,
+                isAnimating: false,
+            })));
+
+            clearTimerRef.current = window.setTimeout(() => {
+                setLengthTransition(null);
+            }, DIGIT_ENTER_DELAY + DIGIT_ENTER_DURATION + 40);
+
+            return () => window.clearTimeout(clearTimerRef.current);
+        }
+
+        setLengthTransition(null);
         const nextSlots: CharSlotState[] = currChars.map((char, index) => {
             const prevChar = prevChars[index] ?? '';
-            const isChanged = lengthChanged || char !== prevChar;
+            const isChanged = char !== prevChar;
 
             // 未发生变化的数字位与冒号 : 严格保持静止，避免视觉眩晕
             if (!isChanged) {
@@ -75,55 +91,78 @@ function AnimatedTimerDigits({ value, className }: {
                     char,
                     prevChar: char,
                     isAnimating: false,
-                    exitDelay: 0,
-                    enterDelay: 0,
-                    exitDuration: 150,
-                    enterDuration: 150,
                 };
             }
-
-            // 发生变化的具体单个数字：无交错（0ms），立即独立执行
-            const exitDelay = 0;
-            const enterDelay = 80;
-            const exitDuration = 150;
-            const enterDuration = 150;
-            maxDuration = Math.max(maxDuration, enterDelay + enterDuration);
 
             return {
                 char,
                 prevChar: prevChar || char,
                 isAnimating: true,
-                exitDelay,
-                enterDelay,
-                exitDuration,
-                enterDuration,
             };
         });
 
         setSlots(nextSlots);
 
-        // 动画完整结束后清理动画状态，恢复为稳定干净的静态 DOM
+        // 动画结束后清理动画状态，逐位容器保持不变以避免整行基线跳动
         clearTimerRef.current = window.setTimeout(() => {
             setSlots(value.split('').map(char => ({
                 char,
                 prevChar: char,
                 isAnimating: false,
-                exitDelay: 0,
-                enterDelay: 0,
-                exitDuration: 150,
-                enterDuration: 150,
             })));
-        }, maxDuration + 50);
+        }, DIGIT_ENTER_DELAY + DIGIT_ENTER_DURATION + 40);
 
         return () => window.clearTimeout(clearTimerRef.current);
     }, [value]);
 
-    const isAnyAnimating = slots.some(slot => slot.isAnimating);
+    if (lengthTransition) {
+        const sizingValue = lengthTransition.from.length > lengthTransition.to.length
+            ? lengthTransition.from
+            : lengthTransition.to;
 
-    if (!isAnyAnimating) {
         return (
             <span className={className} role="timer" aria-label={value}>
-                {value}
+                <span className={styles.digitStringSizer} aria-hidden="true">{sizingValue}</span>
+                <span
+                    key={`sequence-exit-${animCycle}`}
+                    className={`${styles.digitAnim} ${styles.digitExit}`}
+                    style={{ animationDuration: `${DIGIT_EXIT_DURATION}ms` }}
+                    aria-hidden="true"
+                >
+                    <span
+                        className={styles.digitScaleExit}
+                        style={{ animationDuration: `${DIGIT_EXIT_DURATION}ms` }}
+                    >
+                        {lengthTransition.from}
+                    </span>
+                </span>
+                <span
+                    key={`sequence-enter-${animCycle}`}
+                    className={`${styles.digitAnim} ${styles.digitEnter}`}
+                    style={{
+                        animationDuration: `${DIGIT_ENTER_DURATION}ms`,
+                        animationDelay: `${DIGIT_ENTER_DELAY}ms`,
+                    }}
+                    aria-hidden="true"
+                >
+                    <span
+                        className={styles.digitHopEnter}
+                        style={{
+                            animationDuration: `${DIGIT_ENTER_DURATION}ms`,
+                            animationDelay: `${DIGIT_ENTER_DELAY}ms`,
+                        }}
+                    >
+                        <span
+                            className={styles.digitScaleEnter}
+                            style={{
+                                animationDuration: `${DIGIT_ENTER_DURATION}ms`,
+                                animationDelay: `${DIGIT_ENTER_DELAY}ms`,
+                            }}
+                        >
+                            {lengthTransition.to}
+                        </span>
+                    </span>
+                </span>
             </span>
         );
     }
@@ -135,27 +174,45 @@ function AnimatedTimerDigits({ value, className }: {
                     {slot.isAnimating ? (
                         <>
                             <span className={styles.digitGhost} aria-hidden="true">{slot.char}</span>
-                            <span
-                                key={`exit-${animCycle}-${index}`}
-                                className={`${styles.digitAnim} ${styles.digitExit}`}
-                                style={{
-                                    animationDuration: `${slot.exitDuration}ms`,
-                                    animationDelay: `${slot.exitDelay}ms`,
-                                }}
-                                aria-hidden="true"
-                            >
-                                {slot.prevChar}
-                            </span>
-                            <span
-                                key={`enter-${animCycle}-${index}`}
-                                className={`${styles.digitAnim} ${styles.digitEnter}`}
-                                style={{
-                                    animationDuration: `${slot.enterDuration}ms`,
-                                    animationDelay: `${slot.enterDelay}ms`,
-                                }}
-                                aria-hidden="true"
-                            >
-                                {slot.char}
+                            <span className={styles.digitWindow} aria-hidden="true">
+                                <span
+                                    key={`exit-${animCycle}-${index}`}
+                                    className={`${styles.digitAnim} ${styles.digitExit}`}
+                                    style={{ animationDuration: `${DIGIT_EXIT_DURATION}ms` }}
+                                >
+                                    <span
+                                        className={styles.digitScaleExit}
+                                        style={{ animationDuration: `${DIGIT_EXIT_DURATION}ms` }}
+                                    >
+                                        {slot.prevChar}
+                                    </span>
+                                </span>
+                                <span
+                                    key={`enter-${animCycle}-${index}`}
+                                    className={`${styles.digitAnim} ${styles.digitEnter}`}
+                                    style={{
+                                        animationDuration: `${DIGIT_ENTER_DURATION}ms`,
+                                        animationDelay: `${DIGIT_ENTER_DELAY}ms`,
+                                    }}
+                                >
+                                    <span
+                                        className={styles.digitHopEnter}
+                                        style={{
+                                            animationDuration: `${DIGIT_ENTER_DURATION}ms`,
+                                            animationDelay: `${DIGIT_ENTER_DELAY}ms`,
+                                        }}
+                                    >
+                                        <span
+                                            className={styles.digitScaleEnter}
+                                            style={{
+                                                animationDuration: `${DIGIT_ENTER_DURATION}ms`,
+                                                animationDelay: `${DIGIT_ENTER_DELAY}ms`,
+                                            }}
+                                        >
+                                            {slot.char}
+                                        </span>
+                                    </span>
+                                </span>
                             </span>
                         </>
                     ) : (
@@ -172,6 +229,9 @@ export function FocusWidget({ value = DEFAULT_FOCUS, onChange, scale = 1, previe
 }) {
     const { language } = useLanguage();
     const zh = language === 'zh';
+    const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
+    const gooFilterId = `focus-goo-${uid}`;
+    const gooMaskId = `focus-mask-${uid}`;
     const now = useWidgetNow(250, preview);
     const wheelRef = useRef<HTMLDivElement>(null);
     const settleTimer = useRef<number>();
@@ -182,21 +242,17 @@ export function FocusWidget({ value = DEFAULT_FOCUS, onChange, scale = 1, previe
     const snapTimer = useRef<number>();
     const motionFrameRef = useRef<number>();
     const dragAnimationRef = useRef<number>();
+    const windowDragCleanupRef = useRef<(() => void) | null>(null);
     const [isWheelDragging, setIsWheelDragging] = useState(false);
     const [isActionPressed, setIsActionPressed] = useState(false);
-    const [isPaused, setIsPaused] = useState(false);
 
+    const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1;
     const rawRemaining = focusRemaining(value.endsAt, value.remaining, now.getTime());
     const remaining = value.duration > 0 ? Math.min(value.duration, rawRemaining) : rawRemaining;
     const running = value.endsAt !== null && remaining > 0;
     const complete = remaining === 0;
+    const isPaused = value.endsAt === null && remaining > 0 && (value.paused === true || remaining < value.duration);
     const isActive = running || isPaused;
-
-    useEffect(() => {
-        if (running || complete) {
-            setIsPaused(false);
-        }
-    }, [running, complete]);
 
     const minutes = Math.max(1, Math.round(value.duration / 60));
     const index = FOCUS_DURATION_OPTIONS.reduce((best, option, position) => (
@@ -256,29 +312,35 @@ export function FocusWidget({ value = DEFAULT_FOCUS, onChange, scale = 1, previe
     };
 
     const toggle = () => {
-        if (isPaused) {
-            setIsPaused(false);
-            onChange?.({ ...value, remaining: value.duration, endsAt: null });
-            return;
-        }
-
         const current = focusRemaining(value.endsAt, value.remaining, Date.now());
-        if (value.endsAt !== null && current > 0) {
-            setIsPaused(true);
-            onChange?.({ ...value, remaining: current, endsAt: null });
+        if (running && value.endsAt !== null && current > 0) {
+            onChange?.({ ...value, remaining: current, endsAt: null, paused: true });
         } else {
-            setIsPaused(false);
             const duration = value.duration || DEFAULT_FOCUS.duration;
-            onChange?.({ ...value, remaining: duration, endsAt: Date.now() + duration * 1000 });
+            onChange?.({ ...value, remaining: duration, endsAt: Date.now() + duration * 1000, paused: false });
         }
     };
 
+    const stopPausedTimer = () => {
+        if (!isPaused) return;
+        onChange?.({ ...value, remaining: value.duration, endsAt: null, paused: false });
+    };
+
+    const resumePausedTimer = () => {
+        if (!isPaused || remaining <= 0) return;
+        onChange?.({
+            ...value,
+            remaining,
+            endsAt: Date.now() + remaining * 1000,
+            paused: false,
+        });
+    };
+
     const select = (next: number) => {
-        setIsPaused(false);
         const bounded = Math.max(0, Math.min(FOCUS_DURATION_OPTIONS.length - 1, next));
         const seconds = FOCUS_DURATION_OPTIONS[bounded] * 60;
-        if (seconds === value.duration) return;
-        onChange?.({ mode: value.mode, duration: seconds, remaining: seconds, endsAt: null });
+        if (seconds === value.duration && !value.paused) return;
+        onChange?.({ mode: value.mode, duration: seconds, remaining: seconds, endsAt: null, paused: false });
     };
 
     // 初次加载时瞬间定位到 30 分钟，绝不播放滚动动画
@@ -310,6 +372,8 @@ export function FocusWidget({ value = DEFAULT_FOCUS, onChange, scale = 1, previe
     }, [index]);
 
     useEffect(() => () => {
+        windowDragCleanupRef.current?.();
+        windowDragCleanupRef.current = null;
         window.clearTimeout(settleTimer.current);
         window.clearTimeout(snapTimer.current);
         if (motionFrameRef.current !== undefined) window.cancelAnimationFrame(motionFrameRef.current);
@@ -359,10 +423,6 @@ export function FocusWidget({ value = DEFAULT_FOCUS, onChange, scale = 1, previe
 
     const handleScroll = () => {
         scheduleWheelMotion();
-        if (!isActive && !wheelDragRef.current) {
-            const currentCenter = centerOption();
-            select(currentCenter);
-        }
         if (snappingRef.current || wheelDragRef.current) return;
         window.clearTimeout(settleTimer.current);
         settleTimer.current = window.setTimeout(commitFromScroll, 120);
@@ -370,6 +430,10 @@ export function FocusWidget({ value = DEFAULT_FOCUS, onChange, scale = 1, previe
 
     const endWheelDrag = (event?: PointerEvent | React.PointerEvent) => {
         const drag = wheelDragRef.current;
+        if (!drag) return;
+        wheelDragRef.current = null;
+        windowDragCleanupRef.current?.();
+        windowDragCleanupRef.current = null;
         const wheel = wheelRef.current;
 
         if (dragAnimationRef.current !== undefined) {
@@ -387,18 +451,15 @@ export function FocusWidget({ value = DEFAULT_FOCUS, onChange, scale = 1, previe
             }
         }
 
-        if (drag && wheel) {
-            if (drag.moved) {
-                wheel.scrollLeft = drag.targetScrollLeft;
-                const best = centerOption();
-                suppressWheelClickRef.current = true;
-                window.setTimeout(() => { suppressWheelClickRef.current = false; }, 50);
-                select(best);
-                centerOptionInWheel(best);
-            }
+        if (wheel && drag.moved) {
+            wheel.scrollLeft = drag.targetScrollLeft;
+            const best = centerOption();
+            suppressWheelClickRef.current = true;
+            window.setTimeout(() => { suppressWheelClickRef.current = false; }, 50);
+            select(best);
+            centerOptionInWheel(best);
         }
 
-        wheelDragRef.current = null;
         setIsWheelDragging(false);
     };
 
@@ -408,6 +469,7 @@ export function FocusWidget({ value = DEFAULT_FOCUS, onChange, scale = 1, previe
         if (!wheel || isActive) return;
         event.stopPropagation();
 
+        windowDragCleanupRef.current?.();
         try {
             wheel.setPointerCapture(event.pointerId);
         } catch {
@@ -423,31 +485,29 @@ export function FocusWidget({ value = DEFAULT_FOCUS, onChange, scale = 1, previe
         setIsWheelDragging(true);
 
         const onGlobalPointerUp = (e: PointerEvent) => {
-            window.removeEventListener('pointerup', onGlobalPointerUp);
-            window.removeEventListener('pointercancel', onGlobalPointerUp);
             endWheelDrag(e);
         };
         window.addEventListener('pointerup', onGlobalPointerUp);
         window.addEventListener('pointercancel', onGlobalPointerUp);
+        windowDragCleanupRef.current = () => {
+            window.removeEventListener('pointerup', onGlobalPointerUp);
+            window.removeEventListener('pointercancel', onGlobalPointerUp);
+        };
     };
 
     const handleWheelPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
         const drag = wheelDragRef.current;
         const wheel = wheelRef.current;
         if (!drag || !wheel) return;
-        const delta = event.clientX - drag.startX;
+        const delta = (event.clientX - drag.startX) / safeScale;
         if (Math.abs(delta) > 4) drag.moved = true;
         if (!drag.moved) return;
         event.preventDefault();
         event.stopPropagation();
-        drag.targetScrollLeft = drag.startScrollLeft - delta;
+        const maxScrollLeft = Math.max(0, wheel.scrollWidth - wheel.clientWidth);
+        drag.targetScrollLeft = Math.max(0, Math.min(maxScrollLeft, drag.startScrollLeft - delta));
         scheduleWheelDrag();
         scheduleWheelMotion();
-
-        if (!isActive) {
-            const currentCenter = centerOption();
-            select(currentCenter);
-        }
     };
 
     const handleActionPointerDown = (event: React.PointerEvent<HTMLButtonElement>) => {
@@ -459,32 +519,82 @@ export function FocusWidget({ value = DEFAULT_FOCUS, onChange, scale = 1, previe
         setIsActionPressed(false);
     };
 
-    const isStop = isPaused;
+    const formattedRemaining = formatRemaining(remaining);
+    const isLongDuration = formattedRemaining.length > 5;
     const action = running
         ? (zh ? '暂停' : 'Pause')
-        : isStop
-            ? (zh ? '停止' : 'Stop')
-            : complete
-                ? (zh ? '再来一次' : 'Again')
-                : (zh ? '开始' : 'Start');
-    const actionIcon = running ? pauseIcon : isStop ? stopIcon : playIcon;
+        : complete
+            ? (zh ? '再来一次' : 'Again')
+            : (zh ? '开始' : 'Start');
+    const actionIcon = running ? pauseIcon : playIcon;
+    const stopLabel = zh ? '停止' : 'Stop';
+    const resumeLabel = zh ? '继续' : 'Continue';
 
     return (
         <WidgetFrame scale={scale} preview={preview} tone="focus" label={zh ? '专注计时器' : 'Focus timer'}>
             <div className={`${styles.timerBody} ${running ? styles.timerRunning : ''} ${isActive ? styles.timerActive : ''}`}>
                 <div className={styles.timerDisplay}>
                     <AnimatedTimerDigits
-                        value={formatRemaining(remaining)}
-                        className={styles.timerDigits}
+                        value={formattedRemaining}
+                        className={`${styles.timerDigits} ${isLongDuration ? styles.timerDigitsLong : ''}`}
                     />
                 </div>
-                <button className={`${styles.timerAction} ${isStop ? styles.timerActionStop : ''} ${isActionPressed ? styles.timerActionPressed : ''}`}
-                    onMouseDown={event => event.stopPropagation()}
-                    onClick={toggle} onPointerDown={handleActionPointerDown} onPointerUp={handleActionPointerUp}
-                    onPointerCancel={() => { setIsActionPressed(false); }} onBlur={() => setIsActionPressed(false)} aria-label={action}>
-                    <WidgetIcon src={actionIcon} size={14} />
-                    {action}
-                </button>
+                <div className={`${styles.timerActionGroup} ${isPaused ? styles.timerActionGroupSplit : ''} ${isActionPressed ? styles.timerActionGroupPressed : ''}`}>
+                    <svg className={styles.timerActionBlobs} viewBox="0 0 200 36" preserveAspectRatio="none" aria-hidden="true">
+                        <defs>
+                            <filter id={gooFilterId} colorInterpolationFilters="sRGB" x="-20%" y="-60%" width="140%" height="220%">
+                                <feGaussianBlur in="SourceGraphic" stdDeviation="5" result="blur" />
+                                <feColorMatrix
+                                    in="blur"
+                                    mode="matrix"
+                                    values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 28 -13.5"
+                                    result="goo"
+                                />
+                            </filter>
+                            <mask id={gooMaskId} maskUnits="userSpaceOnUse" x="-20" y="-20" width="240" height="76">
+                                <g filter={`url(#${gooFilterId})`}>
+                                    <rect x="0" y="0" width="36" height="36" rx="18" ry="18" fill="#fff" />
+                                    <rect className={`${styles.timerActionBlob} ${styles.timerActionBlobSlide}`} x="48" y="0" width="152" height="36" rx="18" ry="18" fill="#fff" />
+                                    <rect x="100" y="0" width="100" height="36" rx="18" ry="18" fill="#fff" />
+                                </g>
+                            </mask>
+                        </defs>
+                        <g mask={`url(#${gooMaskId})`}>
+                            <rect className={`${styles.timerActionFill} ${styles.timerActionFillMain}`} x="0" y="0" width="200" height="36" />
+                            <rect className={`${styles.timerActionFill} ${styles.timerActionFillStop}`} x="0" y="0" width="42" height="36" />
+                            <rect className={`${styles.timerActionFill} ${styles.timerActionFillResume}`} x="42" y="0" width="158" height="36" />
+                        </g>
+                    </svg>
+                    <button
+                        className={`${styles.timerAction} ${styles.timerActionMain} ${isActionPressed ? styles.timerActionPressed : ''}`}
+                        onMouseDown={event => event.stopPropagation()}
+                        onClick={toggle} onPointerDown={handleActionPointerDown} onPointerUp={handleActionPointerUp}
+                        onPointerCancel={() => { setIsActionPressed(false); }} onBlur={() => setIsActionPressed(false)}
+                        aria-label={action} aria-hidden={isPaused} tabIndex={isPaused ? -1 : 0} disabled={isPaused}
+                    >
+                        <WidgetIcon src={actionIcon} size={14} />
+                        {action}
+                    </button>
+                    <button
+                        className={`${styles.timerAction} ${styles.timerActionStop} ${styles.timerActionStopControl} ${isActionPressed ? styles.timerActionPressed : ''}`}
+                        onMouseDown={event => event.stopPropagation()}
+                        onClick={stopPausedTimer} onPointerDown={handleActionPointerDown} onPointerUp={handleActionPointerUp}
+                        onPointerCancel={() => { setIsActionPressed(false); }} onBlur={() => setIsActionPressed(false)}
+                        aria-label={stopLabel} title={stopLabel} aria-hidden={!isPaused} tabIndex={isPaused ? 0 : -1} disabled={!isPaused}
+                    >
+                        <WidgetIcon src={stopIcon} size={14} />
+                    </button>
+                    <button
+                        className={`${styles.timerAction} ${styles.timerActionResumeControl} ${isActionPressed ? styles.timerActionPressed : ''}`}
+                        onMouseDown={event => event.stopPropagation()}
+                        onClick={resumePausedTimer} onPointerDown={handleActionPointerDown} onPointerUp={handleActionPointerUp}
+                        onPointerCancel={() => { setIsActionPressed(false); }} onBlur={() => setIsActionPressed(false)}
+                        aria-label={resumeLabel} aria-hidden={!isPaused} tabIndex={isPaused ? 0 : -1} disabled={!isPaused}
+                    >
+                        <WidgetIcon src={playIcon} size={14} />
+                        {resumeLabel}
+                    </button>
+                </div>
                 <div className={styles.picker} onMouseDown={event => event.stopPropagation()}>
                     <button className={styles.pickerArrow} disabled={isActive || index === 0}
                         onMouseDown={event => event.stopPropagation()}

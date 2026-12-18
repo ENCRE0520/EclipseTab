@@ -63,7 +63,6 @@
   align-items: center;
   text-align: left;
   white-space: nowrap;
-  transition: background var(--transition-medium), transform var(--transition-instant);
   opacity: 1;
   margin: 0;
   border-radius: var(--radius-small);
@@ -78,7 +77,6 @@
 .option:active {
   background: var(--color-bg-tertiary);
   transform: scale(0.99);
-  transition: background var(--transition-instant), transform var(--transition-instant);
 }
 
 /* 选中的选项 - 带下划线 */

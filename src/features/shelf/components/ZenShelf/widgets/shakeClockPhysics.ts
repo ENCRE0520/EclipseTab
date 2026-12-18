@@ -1,29 +1,72 @@
 import { WIDGET_SIZE } from './WidgetFrame';
 
 const STEP = 1 / 120;
-const MAX_STEPS = 320;
+const MAX_STEPS = 900;
 
-export const CLOCK_FLOOR = WIDGET_SIZE - 12;
+export const CLOCK_FLOOR = WIDGET_SIZE - 6;
 
-export interface ClockGroup {
+export interface ClockContact {
     left: number;
     right: number;
+    top: number;
+    bottom: number;
+    radius: number;
+}
+
+export interface ClockGroup {
+    contacts: ClockContact[];
+    offsets: number[];
     top: number;
     height: number;
     floor: number;
     velocity: number;
 }
 
+function circleInset(circle: ClockContact, overlapLeft: number, overlapRight: number) {
+    if (circle.radius === 0) return 0;
+
+    // Use the arc under the overlapping part of the label, not the disc's square bounds.
+    const center = (circle.left + circle.right) / 2;
+    const distance = Math.max(overlapLeft - center, center - overlapRight, 0);
+    return circle.radius - Math.sqrt(Math.max(0, circle.radius ** 2 - distance ** 2));
+}
+
 export function stackClockGroups(groups: ClockGroup[]) {
     const settled: ClockGroup[] = [];
+    let largestAverageGap = 0;
     for (const group of [...groups].sort((a, b) => b.top - a.top)) {
-        for (const support of settled) {
-            if (group.left < support.right && group.right > support.left) {
-                group.floor = Math.min(group.floor, support.floor - support.height - 2);
+        const baseline = Math.max(...group.contacts.map(contact => contact.bottom));
+        const landings = group.contacts.map(piece => {
+            let landing = CLOCK_FLOOR - baseline;
+            for (const support of settled) {
+                for (const [index, rest] of support.contacts.entries()) {
+                    const left = Math.max(piece.left, rest.left);
+                    const right = Math.min(piece.right, rest.right);
+                    if (left >= right) continue;
+
+                    const inset = circleInset(piece, left, right) + circleInset(rest, left, right);
+                    const supportTop = support.floor - support.height + rest.top + support.offsets[index];
+                    const contactBottom = rest.radius > 0 ? piece.bottom : baseline;
+                    landing = Math.min(landing, supportTop + inset - contactBottom - 1);
+                }
             }
-        }
+            return landing;
+        });
+        const landing = Math.min(...landings);
+        // Let the baseline follow the support while keeping neighboring letters readable.
+        group.offsets = group.contacts.map(piece => {
+            const center = (piece.left + piece.right) / 2;
+            return Math.min(12, ...group.contacts.map((neighbor, index) => {
+                const distance = Math.abs(center - (neighbor.left + neighbor.right) / 2);
+                return landings[index] - landing + distance * 0.24;
+            }));
+        });
+        group.floor = landing + group.height;
+        const totalGap = landings.reduce((sum, limit, index) => sum + limit - landing - group.offsets[index], 0);
+        largestAverageGap = Math.max(largestAverageGap, totalGap / landings.length);
         settled.push(group);
     }
+    return largestAverageGap;
 }
 
 export function stepClockGroups(groups: ClockGroup[], dt: number) {
@@ -65,8 +108,9 @@ function bounceOffEdges(piece: ClockPiece) {
         piece.y = edge;
         piece.vy = Math.abs(piece.vy) * 0.48;
     }
-    if (piece.y > farEdge) {
-        piece.y = farEdge;
+    const floor = CLOCK_FLOOR - piece.radius;
+    if (piece.y > floor) {
+        piece.y = floor;
         piece.vy = piece.vy > 44 ? -piece.vy * 0.34 : 0;
         piece.vx *= 0.87;
         piece.spin *= 0.84;
@@ -101,7 +145,7 @@ function collide(a: ClockPiece, b: ClockPiece) {
     b.vy += ny * impulse * inverseMassB;
 }
 
-export function stepClockPieces(pieces: ClockPiece[], dt: number) {
+export function stepClockPieces(pieces: ClockPiece[], dt: number): boolean {
     for (const piece of pieces) {
         piece.vy += 1050 * dt;
         piece.x += piece.vx * dt;
@@ -117,7 +161,19 @@ export function stepClockPieces(pieces: ClockPiece[], dt: number) {
             collide(pieces[i], pieces[j]);
         }
     }
-    for (const piece of pieces) bounceOffEdges(piece);
+
+    let moving = false;
+    for (const piece of pieces) {
+        bounceOffEdges(piece);
+        const floor = CLOCK_FLOOR - piece.radius;
+        const atFloor = Math.abs(piece.y - floor) <= 0.5;
+        if (Math.abs(piece.vx) < 2 && atFloor) piece.vx = 0;
+        if (Math.abs(piece.spin) < 3 && atFloor) piece.spin = 0;
+        if (!atFloor || Math.abs(piece.vx) >= 2 || Math.abs(piece.vy) >= 4 || Math.abs(piece.spin) >= 3) {
+            moving = true;
+        }
+    }
+    return moving;
 }
 
 export function animateClock(step: (dt: number) => boolean, paint: () => void) {

@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { Sticker } from '@/features/shelf/types/sticker';
 import { useLanguage } from '@/shared/context/LanguageContext';
-import { WidgetFrame, useWidgetNow } from './WidgetFrame';
+import { WidgetFrame, useWidgetDay } from './WidgetFrame';
 import { daysUntil, localDateKey, parseLocalDate } from './widgetTime';
 import styles from './Widgets.module.css';
 
@@ -10,7 +10,7 @@ export function CountdownWidget({ value, onChange, scale = 1, preview = false }:
 }) {
     const { language } = useLanguage();
     const zh = language === 'zh';
-    const now = useWidgetNow(1000, preview);
+    const now = useWidgetDay(preview);
     const displayValue = value ?? (preview ? {
         title: zh ? '旅行' : 'Trip',
         date: localDateKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 30)),
@@ -39,20 +39,26 @@ export function CountdownWidget({ value, onChange, scale = 1, preview = false }:
     };
 
     const isToday = days === 0;
+    const absDays = days !== null ? Math.abs(days) : 0;
+    const unit = zh ? '天' : (absDays === 1 ? 'day' : 'days');
     const title = displayValue?.title || '';
     const targetDate = target?.toLocaleDateString(zh ? 'zh-CN' : 'en-US', {
         year: 'numeric', month: 'short', day: 'numeric',
     }) || '';
-    const sentence = isToday
-        ? (zh ? `今天就是 ${title}` : `Today is ${title}`)
-        : days! > 0
-            ? (zh ? `距离 ${title} 还有 ${Math.abs(days!)} 天` : `${Math.abs(days!)} days until ${title}`)
-            : (zh ? `自从 ${title} 已经 ${Math.abs(days!)} 天` : `${Math.abs(days!)} days since ${title}`);
-    const summary = isToday
-        ? (zh ? `今天是 ${title}` : `Today: ${title}`)
-        : days! > 0
-            ? (zh ? `距离 ${title}` : `Until ${title}`)
-            : (zh ? `自从 ${title}` : `Since ${title}`);
+    const sentence = days === null
+        ? ''
+        : isToday
+            ? (zh ? `今天就是 ${title}` : `Today is ${title}`)
+            : days > 0
+                ? (zh ? `距离 ${title} 还有 ${absDays} 天` : `${absDays} ${unit} until ${title}`)
+                : (zh ? `自从 ${title} 已经 ${absDays} 天` : `${absDays} ${unit} since ${title}`);
+    const summary = days === null
+        ? ''
+        : isToday
+            ? (zh ? `今天是 ${title}` : `Today: ${title}`)
+            : days > 0
+                ? (zh ? `距离 ${title}` : `Until ${title}`)
+                : (zh ? `自从 ${title}` : `Since ${title}`);
 
     return (
         <WidgetFrame scale={scale} preview={preview} tone="countdown" label={zh ? '倒数日' : 'Countdown'}>
@@ -76,8 +82,8 @@ export function CountdownWidget({ value, onChange, scale = 1, preview = false }:
             ) : target ? (
                 <div className={styles.countdownBody}>
                     <div className={styles.countdownCountRow} aria-label={sentence}>
-                        <span className={styles.countdownCount}>{Math.abs(days ?? 0)}</span>
-                        <span className={styles.countdownUnit}>{zh ? '天' : 'days'}</span>
+                        <span className={styles.countdownCount}>{absDays}</span>
+                        <span className={styles.countdownUnit}>{unit}</span>
                     </div>
                     <button
                         ref={editRef}

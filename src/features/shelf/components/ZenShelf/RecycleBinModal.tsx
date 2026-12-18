@@ -13,9 +13,12 @@ interface RecycleBinModalProps {
     onClose: () => void;
 }
 import { useThemeData } from '@/features/theme/context/ThemeContext';
-import { ClockWidget } from './ClockWidget';
-import { AnalogClockWidget } from './AnalogClockWidget';
+import { CLOCK_WIDGET_SIZE, ClockWidget } from './ClockWidget';
+import { ANALOG_CLOCK_WIDGET_SIZE, AnalogClockWidget } from './AnalogClockWidget';
+import { WIDGET_SIZE } from './widgets/WidgetFrame';
 import { ProductivityWidget } from './widgets/ProductivityWidget';
+
+const RECYCLE_BIN_WIDGET_PREVIEW_SIZE = WIDGET_SIZE * 0.25;
 
 // ============================================================================
 // 文字贴纸的主题感知颜色反转
@@ -301,13 +304,13 @@ const RecycleBinItem: React.FC<{
                 onDoubleClick={(e) => { e.stopPropagation(); onRestore(sticker); }}
             >
                 {sticker.type === 'widget' && ['dateClock', 'flipClock', 'shakeClock', 'calendar', 'focus', 'countdown'].includes(sticker.widgetType || '') ? (
-                    <ProductivityWidget sticker={sticker} preview scale={0.25} />
+                    <ProductivityWidget sticker={sticker} preview scale={RECYCLE_BIN_WIDGET_PREVIEW_SIZE / WIDGET_SIZE} />
                 ) : sticker.type === 'widget' && sticker.widgetType === 'roundedAnalogClock' ? (
-                    <AnalogClockWidget scale={0.35} shape="roundedSquare" />
+                    <AnalogClockWidget preview scale={RECYCLE_BIN_WIDGET_PREVIEW_SIZE / ANALOG_CLOCK_WIDGET_SIZE} shape="roundedSquare" />
                 ) : sticker.type === 'widget' && sticker.widgetType === 'analogClock' ? (
-                    <AnalogClockWidget scale={0.35} />
+                    <AnalogClockWidget preview scale={RECYCLE_BIN_WIDGET_PREVIEW_SIZE / ANALOG_CLOCK_WIDGET_SIZE} />
                 ) : sticker.type === 'widget' && sticker.widgetType === 'clock' ? (
-                    <ClockWidget scale={0.35} />
+                    <ClockWidget preview scale={RECYCLE_BIN_WIDGET_PREVIEW_SIZE / CLOCK_WIDGET_SIZE} />
                 ) : sticker.type === 'text' ? (
                     <div className={styles.stickerText}>
                         <div

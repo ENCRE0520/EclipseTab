@@ -1,15 +1,19 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { WIDGET_CORNER_RADIUS, WIDGET_SIZE } from './widgets/WidgetFrame';
+import React, { useMemo } from 'react';
+import { useLanguage } from '@/shared/context/LanguageContext';
+import { WIDGET_CORNER_RADIUS, WIDGET_SIZE, useWidgetNow } from './widgets/WidgetFrame';
 import styles from './ZenShelf.module.css';
 
 export const ANALOG_CLOCK_WIDGET_SIZE = 212;
 export const ANALOG_CLOCK_WIDGET_CORNER_RADIUS = WIDGET_CORNER_RADIUS * ANALOG_CLOCK_WIDGET_SIZE / WIDGET_SIZE;
 const CLOCK_CENTER = ANALOG_CLOCK_WIDGET_SIZE / 2;
 // CSS `corner-shape: superellipse(1.5)` uses 1.5 as half of the exponent (1 = circle),
-// so the painted face is a 3rd-order superellipse. Tick paths must use the same curve,
-// otherwise corner ticks stop short of the face edge and the inner ring looks off.
-const SUPERELLIPSE_EXPONENT = 3;
-const SUPERELLIPSE_DIAGONAL_COMPONENT = 2 ** (-1 / SUPERELLIPSE_EXPONENT);
+// so the painted face is a 3rd-order superellipse. Fall back to a 2nd-order circular
+// arc when the browser ignores `corner-shape` so corner ticks still hug the face edge.
+const SUPPORTS_SUPERELLIPSE = typeof CSS !== 'undefined'
+    && typeof CSS.supports === 'function'
+    && CSS.supports('corner-shape', 'superellipse(1.5)');
+const CORNER_EXPONENT = SUPPORTS_SUPERELLIPSE ? 3 : 2;
+const CORNER_DIAGONAL_COMPONENT = 2 ** (-1 / CORNER_EXPONENT);
 const TICK_OVERFLOW = 2;
 const MAX_CORNER_TICK_EXTENSION = 4;
 
@@ -46,9 +50,7 @@ const getRoundedSquareBoundaryValue = (x: number, y: number, cornerRadius: numbe
     const cornerX = Math.max(Math.abs(x) - straightEdge, 0) / cornerRadius;
     const cornerY = Math.max(Math.abs(y) - straightEdge, 0) / cornerRadius;
 
-    // A local 3rd-order superellipse matches CSS `corner-shape: superellipse(1.5)`
-    // while retaining the rounded square's four straight edge sections.
-    return cornerX ** SUPERELLIPSE_EXPONENT + cornerY ** SUPERELLIPSE_EXPONENT;
+    return cornerX ** CORNER_EXPONENT + cornerY ** CORNER_EXPONENT;
 };
 
 const getBoundaryDistance = (
@@ -65,7 +67,7 @@ const getBoundaryDistance = (
     let lowerBound = 0;
     let upperBound = CLOCK_CENTER * 2;
 
-    // Intersect each long side of the tick independently with the superellipse.
+    // Intersect each long side of the tick independently with the corner curve.
     // This compensates for the unequal X/Y reach of a rotated rectangle: both
     // sides cross the face boundary at the same visual depth.
     for (let iteration = 0; iteration < 40; iteration += 1) {
@@ -100,7 +102,7 @@ const getCornerTickExtension = (index: number, shape: ClockShape, cornerRadius: 
         / cornerRadius;
     const cornerY = Math.max(Math.abs(boundaryDistance * radial.y) - straightEdge, 0)
         / cornerRadius;
-    const cornerWeight = Math.min(cornerX, cornerY) / SUPERELLIPSE_DIAGONAL_COMPONENT;
+    const cornerWeight = Math.min(cornerX, cornerY) / CORNER_DIAGONAL_COMPONENT;
 
     // Only the curved sections need optical compensation. The extension fades
     // in from each straight edge and peaks around the visual corner diagonal.
@@ -159,11 +161,19 @@ interface AnalogClockWidgetProps {
     scale?: number;
     shape?: ClockShape;
     cornerRadius?: number;
+    preview?: boolean;
 }
 
-export const AnalogClockWidget: React.FC<AnalogClockWidgetProps> = ({ scale = 1, shape = 'circle', cornerRadius = ANALOG_CLOCK_WIDGET_CORNER_RADIUS }) => {
-    const [now, setNow] = useState(() => new Date());
+export const AnalogClockWidget: React.FC<AnalogClockWidgetProps> = ({
+    scale = 1,
+    shape = 'circle',
+    cornerRadius = ANALOG_CLOCK_WIDGET_CORNER_RADIUS,
+    preview = false,
+}) => {
+    const { language } = useLanguage();
+    const now = useWidgetNow(1000, preview);
     const hands = getClockHands(now);
+    const time = formatTime(now);
     const ticks = useMemo(() => Array.from({ length: 60 }, (_, index) => {
         const isMajor = index % 5 === 0;
         const dimensions = isMajor
@@ -172,11 +182,6 @@ export const AnalogClockWidget: React.FC<AnalogClockWidgetProps> = ({ scale = 1,
 
         return { index, isMajor, path: getTickPath(index, dimensions, shape, cornerRadius) };
     }), [shape, cornerRadius]);
-
-    useEffect(() => {
-        const timer = window.setInterval(() => setNow(new Date()), 1000);
-        return () => window.clearInterval(timer);
-    }, []);
 
     return (
         <div
@@ -188,7 +193,7 @@ export const AnalogClockWidget: React.FC<AnalogClockWidgetProps> = ({ scale = 1,
                 '--widget-corner-radius': `${cornerRadius}px`,
             } as React.CSSProperties}
             role="timer"
-            aria-label={`Current time ${formatTime(now)}`}
+            aria-label={language === 'zh' ? `当前时间 ${time}` : `Current time ${time}`}
         >
             <div className={styles.analogClockFace}>
                 <svg

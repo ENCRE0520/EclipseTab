@@ -41,10 +41,20 @@ function useCurrentMinute(preview: boolean) {
     return minute;
 }
 
-function arrangeClockGroups(elements: HTMLElement[], weekdayLength: number, monthLength: number) {
+let sharedMeasureContext: CanvasRenderingContext2D | null | undefined;
+const getMeasureContext = () => {
+    if (sharedMeasureContext === undefined) {
+        sharedMeasureContext = document.createElement('canvas').getContext('2d');
+    }
+    return sharedMeasureContext;
+};
+
+function arrangeClockGroups(elements: HTMLElement[], weekdayLength: number, monthLength: number, font: string) {
+    const measure = getMeasureContext();
+    if (measure) measure.font = font;
     const weekdayEnd = 2 + weekdayLength;
     const dateSpacing: number[] = [];
-    dateSpacing[monthLength] = 5;
+    dateSpacing[monthLength] = 6;
     dateSpacing[monthLength + 1] = -2;
     const blocks = [
         { pieces: elements.slice(0, 1), spacing: [], disc: true },
@@ -61,34 +71,56 @@ function arrangeClockGroups(elements: HTMLElement[], weekdayLength: number, mont
         const minLeft = index === 1 ? midpoint + 2 : disc ? 8 : 16;
         const maxLeft = (index === 0 ? midpoint - 2 : WIDGET_SIZE - (disc ? 8 : 16)) - width;
         const left = randomBetween(minLeft, Math.max(minLeft, maxLeft));
-        const lean = randomBetween(-2, 2);
+        const height = disc ? TIME_SIZE : pieces[0].offsetHeight;
         let x = left;
         const glyphs = pieces.map((element, i) => {
             x += spacing[i] ?? 0;
             const centerX = x + widths[i] / 2;
             x += widths[i];
-            const position = (centerX - left) / width * 2 - 1;
-            const offsetY = disc ? 0 : 1 - 3 * position ** 2 + lean * position;
-            const angle = disc ? randomBetween(5, 10) * (index === 0 ? -1 : 1) : lean - 6 * position;
-            return { element, centerX, offsetY, angle };
+            const angle = disc ? randomBetween(5, 10) * (index === 0 ? -1 : 1) : 0;
+            return { element, centerX, angle };
         });
 
+        const contacts = disc ? [{ left, right: x, top: 0, bottom: height, radius: TIME_SIZE / 2 }]
+            : glyphs.map(({ element, centerX }, i) => {
+                const ink = measure?.measureText(element.textContent ?? '');
+                if (!ink || !Number.isFinite(ink.fontBoundingBoxAscent)) {
+                    return { left: centerX - widths[i] / 2, right: centerX + widths[i] / 2,
+                        top: 0, bottom: height, radius: 0 };
+                }
+
+                const baseline = (ink.fontBoundingBoxAscent - ink.fontBoundingBoxDescent) / 2;
+                const originX = centerX - widths[i] / 2;
+                return {
+                    left: originX - ink.actualBoundingBoxLeft,
+                    right: originX + ink.actualBoundingBoxRight,
+                    top: height / 2 + baseline - ink.actualBoundingBoxAscent,
+                    bottom: height / 2 + baseline + ink.actualBoundingBoxDescent,
+                    radius: 0,
+                };
+            });
+
         return {
-            glyphs, left, right: x, top: 0,
-            height: disc ? TIME_SIZE : pieces[0].offsetHeight + 4,
+            glyphs, contacts, offsets: [] as number[], top: 0, height,
             floor: CLOCK_FLOOR, velocity: 0,
         };
     });
 
-    // A long caption can bridge both discs and make a proposed stack too tall.
+    // Prefer random stacks that let the whole caption sit close to its supports.
+    let bestOrder = groups.map((_, index) => groups.length - index);
+    let smallestGap = Infinity;
     for (let attempt = 0; attempt < 12; attempt++) {
-        groups.forEach((group, index) => {
-            group.top = attempt === 11 ? groups.length - index : Math.random();
-            group.floor = CLOCK_FLOOR;
-        });
-        stackClockGroups(groups);
-        if (groups.every(group => group.floor - group.height >= 24)) break;
+        const order = groups.map(() => Math.random());
+        groups.forEach((group, index) => { group.top = order[index]; });
+        const gap = stackClockGroups(groups);
+        if (gap >= smallestGap || groups.some(group => group.floor - group.height < 24)) continue;
+
+        bestOrder = order;
+        smallestGap = gap;
+        if (gap <= 8) break;
     }
+    groups.forEach((group, index) => { group.top = bestOrder[index]; });
+    stackClockGroups(groups);
 
     const highestLanding = Math.min(...groups.map(group => group.floor - group.height));
     const drop = Math.min(randomBetween(28, 52), highestLanding - 6);
@@ -120,12 +152,12 @@ export const ShakeClockWidget = forwardRef<ShakeClockHandle, { scale?: number; p
             const arrange = () => {
                 if (cancelled) return;
                 delete stage.dataset.fontPending;
-                const groups = arrangeClockGroups(elements, weekday.length, month.length);
+                const groups = arrangeClockGroups(elements, weekday.length, month.length, font);
                 const paint = () => {
                     for (const group of groups) {
                         const y = group.top + group.height / 2;
-                        for (const { element, centerX, offsetY, angle } of group.glyphs) {
-                            element.style.transform = `translate3d(${centerX}px, ${y + offsetY}px, 0) rotate(${angle}deg)`;
+                        for (const [index, { element, centerX, angle }] of group.glyphs.entries()) {
+                            element.style.transform = `translate3d(${centerX}px, ${y + group.offsets[index]}px, 0) rotate(${angle}deg)`;
                         }
                     }
                 };
@@ -134,7 +166,14 @@ export const ShakeClockWidget = forwardRef<ShakeClockHandle, { scale?: number; p
                     stopMotionRef.current = animateClock(dt => stepClockGroups(groups, dt), paint);
                 };
 
-                if (reassemble) {
+                if (preview) {
+                    for (const group of groups) {
+                        group.top = group.floor - group.height;
+                        group.velocity = 0;
+                    }
+                    paint();
+                    stopMotionRef.current = () => {};
+                } else if (reassemble) {
                     stage.dataset.reassembling = '';
                     paint();
                     const timer = window.setTimeout(drop, REASSEMBLE_MS);
@@ -158,13 +197,16 @@ export const ShakeClockWidget = forwardRef<ShakeClockHandle, { scale?: number; p
                 cancelled = true;
                 stopMotionRef.current();
             };
-        }, [minute, weekday, month, day]);
+        }, [minute, weekday, month, day, preview]);
 
         useImperativeHandle(ref, () => ({
             shake(vx, vy) {
                 const stage = stageRef.current;
                 if (!stage || preview || stage.dataset.fontPending !== undefined) return;
                 stopMotionRef.current();
+                const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1;
+                const localVx = vx / safeScale;
+                const localVy = vy / safeScale;
                 const elements = Array.from(stage.children) as HTMLElement[];
                 // Read the visible positions so a flick mid-transition starts from the current poses.
                 const pieces: ClockPiece[] = elements.map((element, i) => {
@@ -174,8 +216,8 @@ export const ShakeClockWidget = forwardRef<ShakeClockHandle, { scale?: number; p
                         y: pose.f,
                         angle: Math.atan2(pose.b, pose.a) * 180 / Math.PI,
                         radius: i < 2 ? TIME_SIZE / 2 : Math.hypot(element.offsetWidth, element.offsetHeight * 0.65) * 0.48,
-                        vx: Math.max(-245, Math.min(245, -vx * 125)) + randomBetween(-84, 84),
-                        vy: Math.max(-140, Math.min(125, -vy * 105)) + randomBetween(-240, 15),
+                        vx: Math.max(-245, Math.min(245, -localVx * 125)) + randomBetween(-84, 84),
+                        vy: Math.max(-140, Math.min(125, -localVy * 105)) + randomBetween(-240, 15),
                         spin: randomBetween(-165, 165),
                     };
                 });
@@ -185,12 +227,9 @@ export const ShakeClockWidget = forwardRef<ShakeClockHandle, { scale?: number; p
                     elements[i].style.transform = `translate3d(${piece.x}px, ${piece.y}px, 0) rotate(${piece.angle}deg)`;
                 });
 
-                stopMotionRef.current = animateClock(dt => {
-                    stepClockPieces(pieces, dt);
-                    return true;
-                }, paint);
+                stopMotionRef.current = animateClock(dt => stepClockPieces(pieces, dt), paint);
             },
-        }), [preview]);
+        }), [preview, scale]);
 
         return (
             <WidgetFrame scale={scale} preview={preview} tone="shakeClock" label={t.settings.shakeClockWidget}>

@@ -3,7 +3,7 @@ import { storage } from '@/shared/utils/storage';
 import { useSystemTheme } from '@/features/theme/hooks/useSystemTheme';
 import { useWallpaperStorage } from '@/features/theme/hooks/useWallpaperStorage';
 import { db } from '@/shared/utils/db';
-import { GRADIENT_PRESETS } from '@/features/theme/constants/gradients';
+import { GRADIENT_PRESETS, SKY_TIME_PRESETS, getSkyGradientForMode, getTimeOfDayDefaultGradient, isSkyTimeMode, parseDebugSkyHour, type SkyTimeMode, type SkyTimePresetName } from '@/features/theme/constants/gradients';
 import { generateTextureDataUrl, getTextureSize, type TextureId } from '@/features/theme/constants/textures';
 import { getTextureColorFromBackground } from '@/features/theme/utils/colorUtils';
 
@@ -27,12 +27,15 @@ interface ThemeDataContextType {
     wallpaperType: 'image' | 'video';
     gradientId: string | null;
     solidId: string | null;
+    skyTimeMode: SkyTimeMode;
+    defaultSkyGradient: string;
     texture: Texture;
     wallpaperId: string | null;
     backgroundValue: string;
     backgroundBaseValue: string;
     backgroundTextureValue: string | null;
     backgroundTextureTileSize: string;
+    backgroundGlobeColor: string | null;
     backgroundBlendMode: string;
     dockPosition: DockPosition;
     iconSize: IconSize;
@@ -51,6 +54,7 @@ interface ThemeActionsContextType {
     uploadWallpaper: (file: File) => Promise<void>;
     setGradientId: (gradientId: string | null) => void;
     setSolidId: (solidId: string | null) => void;
+    setSkyTimeMode: (mode: SkyTimeMode) => void;
     setTexture: (texture: Texture) => void;
     setWallpaperId: (id: string) => Promise<void>;
     setDockPosition: (position: DockPosition) => void;
@@ -211,6 +215,11 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return storage.getSolidGradient();
     });
 
+    const [skyTimeMode, setSkyTimeModeState] = useState<SkyTimeMode>(() => {
+        const saved = storage.getSkyTimeMode();
+        return isSkyTimeMode(saved) ? saved : 'auto';
+    });
+
     const [texture, setTextureState] = useState<Texture>(() => {
         return (storage.getTexture() as Texture) || 'none';
     });
@@ -231,6 +240,85 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     // 计算主题：如果启用了 followSystem，则使用系统主题
     const theme = followSystem ? systemTheme : manualTheme;
     const isDefaultTheme = manualTheme === 'default' && !followSystem;
+    const isUsingDynamicDefaultGradient = isDefaultTheme && !wallpaper && (!gradientId || gradientId === 'theme-default');
+
+    // 调试用时间覆写：支持 ?skyTime=dawn|day|dusk|night|18.5 或控制台调用 __debugSkyTime(...)
+    const [debugSkyHour, setDebugSkyHour] = useState<number | null>(() => {
+        if (typeof window === 'undefined') return null;
+        const params = new URLSearchParams(window.location.search);
+        return parseDebugSkyHour(params.get('skyTime'));
+    });
+
+    // 模糊主题默认背景：支持自动跟随时间，或在设置面板中切换并锁定指定时段
+    const [dynamicDefaultGradient, setDynamicDefaultGradient] = useState<string>(() =>
+        debugSkyHour !== null ? getTimeOfDayDefaultGradient(debugSkyHour) : getSkyGradientForMode(skyTimeMode)
+    );
+
+    useEffect(() => {
+        let playbackTimer: number | null = null;
+        const stopPlayback = () => {
+            if (playbackTimer !== null) {
+                window.clearInterval(playbackTimer);
+                playbackTimer = null;
+            }
+        };
+
+        type DebugSkyFn = ((value?: SkyTimePresetName | number | null) => void) & {
+            play: (startHour?: number, stepHours?: number, intervalMs?: number) => void;
+            stop: () => void;
+            presets: typeof SKY_TIME_PRESETS;
+        };
+
+        const debugFn = ((value: SkyTimePresetName | number | null = null) => {
+            stopPlayback();
+            setDebugSkyHour(parseDebugSkyHour(value));
+        }) as DebugSkyFn;
+
+        debugFn.play = (startHour = 0, stepHours = 0.25, intervalMs = 380) => {
+            stopPlayback();
+            let current = ((startHour % 24) + 24) % 24;
+            setDebugSkyHour(current);
+            playbackTimer = window.setInterval(() => {
+                current = (current + stepHours) % 24;
+                setDebugSkyHour(current);
+            }, Math.max(320, intervalMs));
+        };
+
+        debugFn.stop = stopPlayback;
+        debugFn.presets = SKY_TIME_PRESETS;
+
+        const debugWindow = window as Window & { __debugSkyTime?: DebugSkyFn };
+        debugWindow.__debugSkyTime = debugFn;
+
+        return () => {
+            stopPlayback();
+            delete debugWindow.__debugSkyTime;
+        };
+    }, []);
+
+    useEffect(() => {
+        const syncGradient = () => {
+            setDynamicDefaultGradient(
+                debugSkyHour !== null ? getTimeOfDayDefaultGradient(debugSkyHour) : getSkyGradientForMode(skyTimeMode)
+            );
+        };
+
+        syncGradient();
+        if (!isUsingDynamicDefaultGradient || skyTimeMode !== 'auto' || debugSkyHour !== null) return;
+
+        const intervalId = window.setInterval(syncGradient, 60_000);
+        const handleVisibilityChange = () => {
+            if (document.visibilityState === 'visible') {
+                syncGradient();
+            }
+        };
+        document.addEventListener('visibilitychange', handleVisibilityChange);
+
+        return () => {
+            window.clearInterval(intervalId);
+            document.removeEventListener('visibilitychange', handleVisibilityChange);
+        };
+    }, [isUsingDynamicDefaultGradient, skyTimeMode, debugSkyHour]);
 
     // 如果 ID 存在，从数据库加载壁纸
     useEffect(() => {
@@ -322,6 +410,13 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         storage.saveSolidGradient(id);
     }, []);
 
+    // 更新默认模糊主题的时段模式（自动跟随或锁定指定时段）
+    const setSkyTimeMode = useCallback((mode: SkyTimeMode) => {
+        setDebugSkyHour(null);
+        setSkyTimeModeState(mode);
+        storage.saveSkyTimeMode(mode);
+    }, []);
+
     const setTexture = useCallback((newTexture: Texture) => {
         setTextureState(newTexture);
         storage.saveTexture(newTexture);
@@ -354,11 +449,12 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     // 将壁纸或渐变/纯色/纹理应用到 body 背景
     // 计算背景值和混合模式
-    const { backgroundValue, backgroundBaseValue, backgroundTextureValue, backgroundTextureTileSize, backgroundBlendMode } = React.useMemo(() => {
+    const { backgroundValue, backgroundBaseValue, backgroundTextureValue, backgroundTextureTileSize, backgroundGlobeColor, backgroundBlendMode } = React.useMemo(() => {
         let fullBgValue = '';
         let baseValue = '';
         let textureValue: string | null = null;
         let textureTileSize = 'cover';
+        let globeColor: string | null = null;
         let blendMode = 'normal';
 
         if (wallpaper) {
@@ -373,7 +469,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 if (preset) {
                     if (preset.id === 'theme-default') {
                         if (isDefaultTheme) {
-                            baseValue = 'linear-gradient(180deg, #00020E 0%, #071633 25%, #3966AD 65%, #7e9ecb 100%)';
+                            baseValue = dynamicDefaultGradient;
                         } else {
                             const isDarkTheme = theme === 'dark';
                             baseValue = isDarkTheme ? DEFAULT_THEME_COLORS.dark : DEFAULT_THEME_COLORS.light;
@@ -392,7 +488,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             } else {
                 // 如果没有显式设置 ID，尝试使用默认逻辑
                 if (isDefaultTheme) {
-                    baseValue = 'linear-gradient(180deg, #00020E 0%, #071633 25%, #3966AD 65%, #7e9ecb 100%)';
+                    baseValue = dynamicDefaultGradient;
                 } else {
                     const isDarkTheme = theme === 'dark';
                     baseValue = isDarkTheme ? DEFAULT_THEME_COLORS.dark : DEFAULT_THEME_COLORS.light;
@@ -406,10 +502,14 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 // 从基础背景计算动态颜色
                 const textureColor = getTextureColorFromBackground(baseValue);
 
-                const textureDataUrl = generateTextureDataUrl(texture, textureColor);
-                textureValue = `url("${textureDataUrl}")`;
-                textureTileSize = getTextureSize(texture);
-                fullBgValue = `${textureValue}, ${baseValue}`;
+                if (texture === 'globe') {
+                    globeColor = textureColor;
+                } else {
+                    const textureDataUrl = generateTextureDataUrl(texture, textureColor);
+                    textureValue = `url("${textureDataUrl}")`;
+                    textureTileSize = getTextureSize(texture);
+                    fullBgValue = `${textureValue}, ${baseValue}`;
+                }
             }
         }
 
@@ -418,9 +518,10 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             backgroundBaseValue: baseValue,
             backgroundTextureValue: textureValue,
             backgroundTextureTileSize: textureTileSize,
+            backgroundGlobeColor: globeColor,
             backgroundBlendMode: blendMode
         };
-    }, [wallpaper, gradientId, solidId, texture, isDefaultTheme, theme, followSystem, systemTheme]);
+    }, [wallpaper, gradientId, solidId, texture, isDefaultTheme, theme, followSystem, systemTheme, dynamicDefaultGradient]);
 
     // 将主题应用到文档，并设置 CSS 变量以保持向后兼容
     useEffect(() => {
@@ -446,7 +547,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         root.style.setProperty('--background-custom', backgroundValue);
 
         // 配置背景大小和位置
-        const hasTexture = !isDefaultTheme && texture !== 'none' && !wallpaper;
+        const hasTexture = !isDefaultTheme && texture !== 'none' && texture !== 'globe' && !wallpaper;
         if (hasTexture) {
             // 纹理图案层 + 纯色/渐变层
             const textureSize = getTextureSize(texture);
@@ -490,17 +591,20 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         wallpaperType,
         gradientId,
         solidId,
+        skyTimeMode,
+        defaultSkyGradient: dynamicDefaultGradient,
         texture,
         wallpaperId,
         backgroundValue,
         backgroundBaseValue,
         backgroundTextureValue,
         backgroundTextureTileSize,
+        backgroundGlobeColor,
         backgroundBlendMode,
         dockPosition,
         iconSize,
         openInNewTab,
-    }), [theme, followSystem, wallpaper, wallpaperType, gradientId, solidId, texture, wallpaperId, backgroundValue, backgroundBaseValue, backgroundTextureValue, backgroundTextureTileSize, backgroundBlendMode, dockPosition, iconSize, openInNewTab]);
+    }), [theme, followSystem, wallpaper, wallpaperType, gradientId, solidId, skyTimeMode, dynamicDefaultGradient, texture, wallpaperId, backgroundValue, backgroundBaseValue, backgroundTextureValue, backgroundTextureTileSize, backgroundGlobeColor, backgroundBlendMode, dockPosition, iconSize, openInNewTab]);
 
     const actionsValue: ThemeActionsContextType = useMemo(() => ({
         setTheme,
@@ -509,12 +613,13 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         uploadWallpaper,
         setGradientId,
         setSolidId,
+        setSkyTimeMode,
         setTexture,
         setWallpaperId,
         setDockPosition,
         setIconSize,
         setOpenInNewTab,
-    }), [setTheme, setFollowSystem, setWallpaper, uploadWallpaper, setGradientId, setSolidId, setTexture, setWallpaperId, setDockPosition, setIconSize, setOpenInNewTab]);
+    }), [setTheme, setFollowSystem, setWallpaper, uploadWallpaper, setGradientId, setSolidId, setSkyTimeMode, setTexture, setWallpaperId, setDockPosition, setIconSize, setOpenInNewTab]);
 
     return (
         <ThemeDataContext.Provider value={dataValue}>

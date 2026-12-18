@@ -1,9 +1,12 @@
 import React, { useEffect, useState } from 'react';
+import { localDateKey } from './widgetTime';
 import styles from './Widgets.module.css';
 
 /** 小组件统一尺寸（1:1 正方形，8px 网格） */
 export const WIDGET_SIZE = 240;
 export const WIDGET_CORNER_RADIUS = 32;
+const MINUTE_MS = 60_000;
+const MAX_DAY_CHECK_MS = 60 * 60_000;
 
 export function useWidgetNow(interval: number, preview = false) {
     const [now, setNow] = useState(() => new Date());
@@ -19,6 +22,61 @@ export function useWidgetNow(interval: number, preview = false) {
             window.removeEventListener('focus', update);
         };
     }, [interval, preview]);
+    return now;
+}
+
+/** 按分钟边界对齐更新，避免仅展示到分钟的小组件每秒重渲染 */
+export function useWidgetMinute(preview = false) {
+    const [now, setNow] = useState(() => new Date());
+    useEffect(() => {
+        if (preview) return;
+        let timer: number;
+        const sync = () => {
+            window.clearTimeout(timer);
+            const current = new Date();
+            const currentMinute = Math.floor(current.getTime() / MINUTE_MS);
+            setNow(prev => (Math.floor(prev.getTime() / MINUTE_MS) === currentMinute ? prev : current));
+            if (document.hidden) return;
+            const delay = MINUTE_MS - (current.getTime() % MINUTE_MS) + 20;
+            timer = window.setTimeout(sync, delay);
+        };
+        sync();
+        document.addEventListener('visibilitychange', sync);
+        window.addEventListener('focus', sync);
+        return () => {
+            window.clearTimeout(timer);
+            document.removeEventListener('visibilitychange', sync);
+            window.removeEventListener('focus', sync);
+        };
+    }, [preview]);
+    return now;
+}
+
+/** 按本地自然日边界更新，避免月历/倒数日每秒重渲染 */
+export function useWidgetDay(preview = false) {
+    const [now, setNow] = useState(() => new Date());
+    useEffect(() => {
+        if (preview) return;
+        let timer: number;
+        const sync = () => {
+            window.clearTimeout(timer);
+            const current = new Date();
+            const currentKey = localDateKey(current);
+            setNow(prev => (localDateKey(prev) === currentKey ? prev : current));
+            if (document.hidden) return;
+            const nextMidnight = new Date(current.getFullYear(), current.getMonth(), current.getDate() + 1);
+            const delay = Math.min(MAX_DAY_CHECK_MS, Math.max(1000, nextMidnight.getTime() - current.getTime() + 100));
+            timer = window.setTimeout(sync, delay);
+        };
+        sync();
+        document.addEventListener('visibilitychange', sync);
+        window.addEventListener('focus', sync);
+        return () => {
+            window.clearTimeout(timer);
+            document.removeEventListener('visibilitychange', sync);
+            window.removeEventListener('focus', sync);
+        };
+    }, [preview]);
     return now;
 }
 

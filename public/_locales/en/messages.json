@@ -1,0 +1,10 @@
+{
+    "extName": {
+        "message": "Eclipse Tab",
+        "description": "Extension name"
+    },
+    "extDescription": {
+        "message": "A personal new tab extension combining a clean Dock launcher with a freeform canvas.",
+        "description": "Extension description"
+    }
+}

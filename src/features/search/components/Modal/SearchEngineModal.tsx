@@ -78,7 +78,6 @@ export const SearchEngineModal: React.FC<SearchEngineModalProps> = ({
               role="option"
               aria-selected={selectedEngine.id === engine.id}
               className={`${styles.option} ${selectedEngine.id === engine.id ? styles.selected : ''}`}
-              style={{ transitionDelay: `${idx * 40}ms` }}
               onMouseEnter={() => setActiveIndex(idx)}
               onClick={() => handleSelect(engine)}
             >

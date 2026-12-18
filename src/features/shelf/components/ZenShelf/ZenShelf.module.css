@@ -81,9 +81,13 @@
     filter: drop-shadow(var(--shadow-sticker-hover));
 }
 
-/* The productivity frame carries these states instead of its wrapper. */
+/* The inner widget frame carries these states instead of its wrapper. */
 .widgetContainer.productivityWidgetContainer.dragging,
-.widgetContainer.productivityWidgetContainer.creativeHover:hover {
+.widgetContainer.productivityWidgetContainer.creativeHover:hover,
+.widgetContainer.analogWidgetContainer.dragging,
+.widgetContainer.analogWidgetContainer.creativeHover:hover,
+.widgetContainer.digitalWidgetContainer.dragging,
+.widgetContainer.digitalWidgetContainer.creativeHover:hover {
     filter: none;
 }
 
@@ -91,6 +95,7 @@
    sampling the wallpaper. Analog widgets carry their own shape-aware shadow. */
 .widgetContainer.analogWidgetContainer {
     filter: none;
+    transition: none;
 }
 
 .analogWidgetContainer .analogClockWidget {
@@ -108,6 +113,7 @@
 
 .widgetContainer.digitalWidgetContainer {
     filter: none;
+    transition: none;
 }
 
 .digitalWidgetContainer .clockWidget {
@@ -171,8 +177,8 @@
 [data-theme='default'] .clockWidget {
     --clock-face-surface: var(--color-glass-surface);
     --clock-time-color: var(--color-glass-text);
-    backdrop-filter: blur(var(--backdrop-blur-medium)) saturate(1.15);
-    -webkit-backdrop-filter: blur(var(--backdrop-blur-medium)) saturate(1.15);
+    backdrop-filter: blur(var(--backdrop-blur-medium));
+    -webkit-backdrop-filter: blur(var(--backdrop-blur-medium));
 }
 
 [data-theme='light'] .clockWidget {
@@ -269,9 +275,8 @@
     --analog-tick-minor: var(--color-glass-muted);
     --analog-tick-major: var(--color-glass-text);
     --analog-hand-color: var(--color-glass-text);
-    --analog-second-hand-color: #992c0e;
-    backdrop-filter: blur(var(--backdrop-blur-medium)) saturate(1.15);
-    -webkit-backdrop-filter: blur(var(--backdrop-blur-medium)) saturate(1.15);
+    backdrop-filter: blur(var(--backdrop-blur-medium));
+    -webkit-backdrop-filter: blur(var(--backdrop-blur-medium));
 }
 
 [data-theme='light'] .analogClockWidget {
@@ -339,8 +344,7 @@
     box-sizing: border-box;
     border: var(--analog-hand-stroke-width) solid var(--hand-color);
     border-radius: 999px;
-    background: var(--analog-face-surface);
-    corner-shape: superellipse(1.5);
+    background: transparent;
 }
 
 .analogClockHourHand::after {
@@ -368,8 +372,7 @@
     box-sizing: border-box;
     border: var(--analog-hand-stroke-width) solid var(--hand-color);
     border-radius: 999px;
-    background: var(--analog-face-surface);
-    corner-shape: superellipse(1.5);
+    background: transparent;
 }
 
 .analogClockMinuteHand::after {
@@ -408,7 +411,6 @@
     box-sizing: border-box;
     border: calc(4px * var(--analog-scale)) solid var(--analog-second-hand-color);
     border-radius: 50%;
-    corner-shape: superellipse(1.5);
     background: var(--analog-face-surface);
     transform: translate(-50%, -50%);
 }
@@ -677,7 +679,7 @@
 }
 
 .resizeHandleFill {
-    stroke: var(--white);
+    stroke: var(--white-alpha-70);
     filter: drop-shadow(var(--shadow-sticker-rest));
     transform-box: fill-box;
     transform-origin: center;
@@ -1245,6 +1247,12 @@
     }
 }
 
+/* 贴纸输入框与自定义光标容器 */
+.stickerInputBox {
+    position: relative;
+    display: inline-block;
+}
+
 /* 可编辑的贴纸预览 */
 .stickerPreviewInput {
     min-width: 60px;
@@ -1262,6 +1270,7 @@
     outline: none;
     border: none;
     cursor: text;
+    caret-color: transparent;
     /* Firefox 文本渲染优化 */
     text-rendering: geometricPrecision;
     -moz-text-size-adjust: none;
@@ -1290,6 +1299,36 @@
     content: attr(data-placeholder);
     color: var(--gray-400);
     pointer-events: none;
+}
+
+/* 透明主题下描边为半透明白，需稍深的冷灰才能在各类天空/壁纸背景下清晰柔和 */
+[data-theme='default'] .stickerPreviewInput:empty::before {
+    color: #5E626B;
+}
+
+/* 独立于描边滤镜外的自定义蓝色光标 */
+.stickerCustomCaret {
+    position: absolute;
+    pointer-events: none;
+    border-radius: 999px;
+    background: var(--blue-500);
+    box-shadow: 0 0 6px rgba(0, 122, 255, 0.35);
+    z-index: 2;
+    animation: stickerCaretBlink 1.05s ease-in-out infinite;
+}
+
+[data-theme='dark'] .stickerCustomCaret {
+    background: var(--blue-400);
+    box-shadow: 0 0 6px rgba(87, 152, 255, 0.4);
+}
+
+@keyframes stickerCaretBlink {
+    0%, 45% {
+        opacity: 1;
+    }
+    55%, 100% {
+        opacity: 0;
+    }
 }
 
 /* ===== 跟随工具栏 ===== */
@@ -1329,7 +1368,7 @@
 }
 
 .toolbarStylePanel {
-    height: 43px;
+    height: var(--control-height-xl);
     width: 336px;
     flex: 0 0 336px;
     display: flex;
@@ -1507,25 +1546,54 @@
     display: block;
     padding: 0;
     margin: 0;
-    border-radius: var(--radius-extrasmall);
-    border: 0.5px solid var(--color-border);
+    border-radius: 6px;
+    border: none;
     cursor: pointer;
-    transition: border-color var(--transition-fast);
+    transition:
+        transform var(--transition-fast),
+        box-shadow var(--transition-fast),
+        filter var(--transition-fast);
 }
 
 .toolbarColorBtn:hover {
-    border-color: var(--color-text-secondary);
+    transform: scale(1.08);
 }
 
-.toolbarColorBtn.active {
-    border-color: var(--blue-500);
-    box-shadow: 0 0 0 1px var(--blue-500);
+.toolbarColorBtn:active {
+    transform: scale(0.94);
+    filter: brightness(0.96);
+    transition: transform var(--transition-instant), filter var(--transition-instant);
+}
+
+.toolbarColorBtn.active,
+.toolbarColorBtn.active:hover {
+    transform: none;
+    box-shadow:
+        0 0 0 2px var(--blue-500),
+        inset 0 0 0 2px rgba(255, 255, 255, 0.9);
+}
+
+[data-theme='default'] .toolbarColorBtn.active,
+[data-theme='default'] .toolbarColorBtn.active:hover {
+    box-shadow: 0 0 0 2px var(--blue-500);
+}
+
+[data-theme='dark'] .toolbarColorBtn.active,
+[data-theme='dark'] .toolbarColorBtn.active:hover {
+    box-shadow:
+        0 0 0 2px var(--blue-400),
+        inset 0 0 0 2px rgba(28, 28, 30, 0.85);
+}
+
+.toolbarColorBtn:focus-visible {
+    outline: 2px solid var(--blue-500);
+    outline-offset: 2px;
 }
 
 /* 操作按钮 */
 .toolbarActions {
     flex-shrink: 0;
-    min-width: 174px;
+    width: fit-content;
 }
 
 .toolbarCancelBtn {
@@ -1539,6 +1607,7 @@
     font-family: var(--font-family);
     font-size: var(--font-size-medium);
     font-weight: var(--font-weight-medium);
+    white-space: nowrap;
     cursor: pointer;
     transition: background var(--transition-medium);
 }
@@ -1558,6 +1627,7 @@
     font-family: var(--font-family);
     font-size: var(--font-size-medium);
     font-weight: var(--font-weight-medium);
+    white-space: nowrap;
     cursor: pointer;
     transition: background var(--transition-medium), opacity var(--transition-medium);
 }
@@ -2218,6 +2288,11 @@
     border-color: var(--white);
 }
 
+[data-theme='default'] .textStickerCheckboxChecked {
+    background: var(--color-sticker-stroke);
+    border-color: transparent;
+}
+
 /* 划除线的样式 - 目前设置为无划线 */
 .textStickerCrossedOut {
     text-decoration: none;
@@ -2330,6 +2405,6 @@
     border-radius: 0 var(--radius-small) var(--radius-small) 0;
   }
   .toolbarColorBtn {
-    border-radius: var(--radius-extrasmall);
+    border-radius: 6px;
   }
 }

@@ -156,7 +156,7 @@
 /* 输入框占位符样式 */
 .searchInput::placeholder {
   color: var(--color-glass-muted, var(--color-text-secondary));
-  opacity: 1;
+  opacity: var(--opacity-disabled);
 }
 
 /* 搜索按钮图标 */

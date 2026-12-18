@@ -1,34 +1,48 @@
 .gridContainer {
     background: var(--color-bg-secondary);
     box-shadow: var(--shadow-small);
-    border-radius: var(--radius-small);
-    padding: var(--spacing-padding-extrasmall);
+    border-radius: var(--radius-default-in);
+    padding: var(--spacing-padding-small);
     display: grid;
     grid-template-columns: repeat(4, 1fr);
-    gap: var(--spacing-padding-extrasmall);
+    gap: var(--spacing-gap-small);
     width: 100%;
+    box-sizing: border-box;
 }
 
 .uploadBtn {
     width: 100%;
-    height: 48px;
-    background: var(--color-bg-secondary);
-    border-radius: var(--radius-extrasmall);
+    height: 44px;
+    background: var(--color-bg-primary);
+    border-radius: var(--radius-small);
     display: flex;
     align-items: center;
     justify-content: center;
+    padding: 0;
     cursor: pointer;
-    transition: filter var(--transition-medium), transform var(--transition-medium);
-    border: 2px solid transparent;
+    border: none;
+    box-sizing: border-box;
+    transition:
+        background-color var(--transition-fast),
+        transform var(--transition-fast),
+        box-shadow var(--transition-fast);
 }
 
 [data-theme='default'] .uploadBtn {
     background: var(--color-bg-tertiary);
-    box-shadow: inset 0 0 0 1px var(--settings-control-border, var(--color-border));
 }
 
 .uploadBtn:hover {
-    filter: brightness(1.05);
+    background: color-mix(in srgb, var(--gray-200) 55%, var(--gray-300));
+    transform: scale(1.02);
+}
+
+[data-theme='default'] .uploadBtn:hover {
+    background: rgba(28, 28, 30, 0.13);
+}
+
+[data-theme='dark'] .uploadBtn:hover {
+    background: color-mix(in srgb, var(--gray-900) 55%, var(--gray-800));
 }
 
 .uploadBtn:focus-visible,
@@ -38,9 +52,8 @@
 }
 
 .uploadBtn:active {
-    filter: brightness(0.95);
-    transform: scale(0.97);
-    transition: filter var(--transition-instant), transform var(--transition-instant);
+    transform: scale(0.96);
+    transition: transform var(--transition-instant);
 }
 
 .uploading {
@@ -51,41 +64,61 @@
 
 .thumbnail {
     width: 100%;
-    height: 48px;
-    border-radius: var(--radius-extrasmall);
+    height: 44px;
+    border-radius: var(--radius-small);
     overflow: hidden;
     cursor: pointer;
     position: relative;
-    border: 2px solid transparent;
-    transition: all var(--transition-medium);
-    background: var(--color-bg-secondary);
+    border: none;
+    box-sizing: border-box;
+    transition:
+        transform var(--transition-fast),
+        box-shadow var(--transition-fast),
+        filter var(--transition-fast);
+    background: var(--color-bg-primary);
 }
 
 .thumbnail:hover {
-    filter: brightness(1.05);
+    transform: scale(1.02);
 }
 
 .thumbnail:active {
-    filter: brightness(0.95);
-    transform: scale(0.97);
-    transition: filter var(--transition-instant), transform var(--transition-instant);
+    transform: scale(0.96);
+    filter: brightness(0.96);
+    transition: transform var(--transition-instant), filter var(--transition-instant);
 }
 
-.active {
-    border-color: var(--settings-control-accent, var(--blue-500));
-    box-shadow: 0 0 0 1px var(--black-alpha-10);
+.active,
+.active:hover {
+    transform: none;
+    box-shadow:
+        0 0 0 2px var(--settings-control-accent, var(--blue-500)),
+        inset 0 0 0 2px rgba(255, 255, 255, 0.9);
+}
+
+[data-theme='default'] .active,
+[data-theme='default'] .active:hover {
+    box-shadow: 0 0 0 2px var(--settings-control-accent, var(--blue-500));
+}
+
+[data-theme='dark'] .active,
+[data-theme='dark'] .active:hover {
+    box-shadow:
+        0 0 0 2px var(--blue-400),
+        inset 0 0 0 2px rgba(28, 28, 30, 0.85);
 }
 
 .image {
     width: 100%;
     height: 100%;
     object-fit: cover;
+    display: block;
 }
 
 .deleteBtn {
     position: absolute;
-    top: 2px;
-    right: 2px;
+    top: 4px;
+    right: 4px;
     width: var(--icon-size-xs);
     height: var(--icon-size-xs);
     border-radius: 50%;
@@ -117,7 +150,15 @@
 }
 
 .uploadBtn img {
+    width: 20px;
+    height: 20px;
+    opacity: 0.85;
     filter: var(--settings-icon-filter, none);
+    transition: opacity var(--transition-fast);
+}
+
+.uploadBtn:hover img {
+    opacity: 1;
 }
 
 @keyframes pulse {
@@ -137,12 +178,12 @@
 /* @supports: superellipse(1.5) 浏览器使用放大圆角 */
 @supports (corner-shape: superellipse(1.5)) {
   .gridContainer {
-    border-radius: var(--radius-small);
+    border-radius: var(--radius-default-in);
   }
   .uploadBtn {
-    border-radius: var(--radius-extrasmall);
+    border-radius: var(--radius-small);
   }
   .thumbnail {
-    border-radius: var(--radius-extrasmall);
+    border-radius: var(--radius-small);
   }
 }

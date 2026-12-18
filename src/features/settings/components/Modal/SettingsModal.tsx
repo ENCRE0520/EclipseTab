@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react';
-import { Theme, useTheme, Texture } from '@/features/theme/context/ThemeContext';
+import { DEFAULT_THEME_COLORS, Theme, useTheme, Texture } from '@/features/theme/context/ThemeContext';
 import { useSystemTheme } from '@/features/theme/hooks/useSystemTheme';
 import { useLanguage } from '@/shared/context/LanguageContext';
 import { useZenShelf } from '@/features/shelf/context/ZenShelfContext';
@@ -12,8 +12,9 @@ import { FlipClockWidget } from '@/features/shelf/components/ZenShelf/widgets/Fl
 import { ShakeClockWidget } from '@/features/shelf/components/ZenShelf/widgets/ShakeClockWidget';
 import { FocusWidget } from '@/features/shelf/components/ZenShelf/widgets/FocusWidget';
 import { CountdownWidget } from '@/features/shelf/components/ZenShelf/widgets/CountdownWidget';
-import { GRADIENT_PRESETS } from '@/features/theme/constants/gradients';
+import { GRADIENT_PRESETS, SKY_TIME_MODE_LABELS, getNextSkyTimeMode, getSkyGradientForMode } from '@/features/theme/constants/gradients';
 import { scaleFadeIn, scaleFadeOut } from '@/shared/utils/animations';
+import { Tooltip } from '@/shared/components/Tooltip/Tooltip';
 import styles from './SettingsModal.module.css';
 import { TEXTURE_PATTERNS } from '@/features/theme/constants/textures';
 import defaultIcon from '@/assets/icons/star3.svg';
@@ -21,9 +22,9 @@ import lightIcon from '@/assets/icons/sun.svg';
 import darkIcon from '@/assets/icons/moon.svg';
 import autoIcon from '@/assets/icons/monitor.svg';
 import slashIcon from '@/assets/icons/slash.svg';
-import asteriskIcon from '@/assets/icons/asterisk.svg';
 import circleIcon from '@/assets/icons/texture background/circle-preview.svg';
 import crossIcon from '@/assets/icons/texture background/cross-preview.svg';
+import globeIcon from '@/assets/icons/texture background/globe-preview.svg';
 import { WallpaperGallery } from '@/features/theme/components/WallpaperGallery/WallpaperGallery';
 import { testConnection, uploadToCloud, fullSyncFromCloud, isAutoSyncEnabled, setAutoSyncEnabled } from '@/features/sync/services/syncManager';
 import { getLastSyncTimeLabel } from '@/features/sync/services/syncData';
@@ -196,6 +197,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
         setGradientId,
         solidId,
         setSolidId,
+        skyTimeMode,
+        setSkyTimeMode,
+        defaultSkyGradient,
         texture,
         setTexture,
         dockPosition,
@@ -235,6 +239,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
     const [autoSync, setAutoSync] = useState(() => isAutoSyncEnabled());
     const [isBackupBusy, setIsBackupBusy] = useState(false);
     const backupInputRef = useRef<HTMLInputElement>(null);
+    const defaultColorBtnRef = useRef<HTMLButtonElement>(null);
+    const [showSkyModeTooltip, setShowSkyModeTooltip] = useState(false);
 
     // 确定我们是处于“默认”模式还是“浅色/深色”模式的逻辑
     const isDefaultTheme = theme === 'default' && !followSystem;
@@ -283,13 +289,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
     }, [followSystem, setFollowSystem]);
 
     const handleGradientSelect = useCallback((id: string) => {
+        const wasWallpaperActive = Boolean(wallpaper);
         // 如果有壁纸，只需清除它
-        if (wallpaper) {
+        if (wasWallpaperActive) {
             setWallpaper(null);
         }
 
         // 根据当前是否为默认主题，决定更新哪一个 ID
         if (isDefaultTheme) {
+            if (id === 'theme-default') {
+                const isAlreadyDefaultSky = !wasWallpaperActive && activeColorId === 'theme-default';
+                if (isAlreadyDefaultSky) {
+                    setSkyTimeMode(getNextSkyTimeMode(skyTimeMode));
+                } else {
+                    setGradientId('theme-default');
+                    setSkyTimeMode('auto');
+                }
+                return;
+            }
+
             if (gradientId === id) {
                 // 强制更新逻辑
                 setGradientId('theme-default');
@@ -300,7 +318,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
         } else {
             setSolidId(id);
         }
-    }, [wallpaper, setWallpaper, gradientId, setGradientId, setSolidId, isDefaultTheme]);
+    }, [wallpaper, setWallpaper, gradientId, setGradientId, setSolidId, isDefaultTheme, activeColorId, skyTimeMode, setSkyTimeMode]);
 
     const handleTextureSelect = useCallback((selectedTexture: Texture) => {
         setTexture(selectedTexture);
@@ -403,20 +421,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
         }
     }, [onClose]);
 
-    const handleAddProductivityWidget = (widgetType: 'dateClock' | 'flipClock' | 'shakeClock' | 'calendar' | 'focus' | 'countdown') => {
+    const getCenteredWidgetPosition = useCallback((size: number) => {
         const referenceScale = window.innerWidth / 1920;
-        addSticker({ type: 'widget', widgetType, content: widgetType,
-            x: Math.max(20, (window.innerWidth - WIDGET_SIZE) / 2) / referenceScale,
-            y: Math.max(60, (window.innerHeight - WIDGET_SIZE) / 2) / referenceScale,
-            scale: 1 });
+        return {
+            x: Math.max(20, (window.innerWidth - size) / 2) / referenceScale,
+            y: Math.max(60, (window.innerHeight - size) / 2) / referenceScale,
+        };
+    }, []);
+
+    const handleAddProductivityWidget = (widgetType: 'dateClock' | 'flipClock' | 'shakeClock' | 'calendar' | 'focus' | 'countdown') => {
+        const { x, y } = getCenteredWidgetPosition(WIDGET_SIZE);
+        addSticker({ type: 'widget', widgetType, content: widgetType, x, y, scale: 1 });
         handleClose();
     };
 
     const handleAddClockWidget = useCallback(() => {
-        const referenceScale = window.innerWidth / 1920;
-        const x = (window.innerWidth / referenceScale - CLOCK_WIDGET_SIZE) / 2;
-        const y = (window.innerHeight / referenceScale - CLOCK_WIDGET_SIZE) / 2;
-
+        const { x, y } = getCenteredWidgetPosition(CLOCK_WIDGET_SIZE);
         addSticker({
             type: 'widget',
             widgetType: 'clock',
@@ -426,13 +446,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
             scale: 1,
         });
         handleClose();
-    }, [addSticker, handleClose]);
+    }, [addSticker, getCenteredWidgetPosition, handleClose]);
 
     const handleAddAnalogClockWidget = useCallback(() => {
-        const referenceScale = window.innerWidth / 1920;
-        const x = (window.innerWidth / referenceScale - ANALOG_CLOCK_WIDGET_SIZE) / 2;
-        const y = (window.innerHeight / referenceScale - ANALOG_CLOCK_WIDGET_SIZE) / 2;
-
+        const { x, y } = getCenteredWidgetPosition(ANALOG_CLOCK_WIDGET_SIZE);
         addSticker({
             type: 'widget',
             widgetType: 'analogClock',
@@ -442,13 +459,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
             scale: 1,
         });
         handleClose();
-    }, [addSticker, handleClose]);
+    }, [addSticker, getCenteredWidgetPosition, handleClose]);
 
     const handleAddRoundedAnalogClockWidget = useCallback(() => {
-        const referenceScale = window.innerWidth / 1920;
-        const x = (window.innerWidth / referenceScale - ANALOG_CLOCK_WIDGET_SIZE) / 2;
-        const y = (window.innerHeight / referenceScale - ANALOG_CLOCK_WIDGET_SIZE) / 2;
-
+        const { x, y } = getCenteredWidgetPosition(ANALOG_CLOCK_WIDGET_SIZE);
         addSticker({
             type: 'widget',
             widgetType: 'roundedAnalogClock',
@@ -458,7 +472,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
             scale: 1,
         });
         handleClose();
-    }, [addSticker, handleClose]);
+    }, [addSticker, getCenteredWidgetPosition, handleClose]);
 
     useEffect(() => {
         if (!isVisible) return;
@@ -605,13 +619,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                                             <div className={styles.themeGroupContainer}>
                                                 <div className={styles.highlightBackground} style={highlightStyle} aria-hidden="true" />
                                                 <button className={styles.themeGroupOption} onClick={handleToggleFollowSystem} title={t.settings.followSystem} aria-pressed={followSystem}>
-                                                    <img src={autoIcon} alt={t.settings.followSystem} width={24} height={24} />
+                                                    <img src={autoIcon} alt={t.settings.followSystem} width={20} height={20} />
                                                 </button>
                                                 <button className={styles.themeGroupOption} onClick={() => handleThemeSelect('light')} title={t.settings.lightTheme} aria-pressed={activeIndex === 1}>
-                                                    <img src={lightIcon} alt={t.settings.lightTheme} width={24} height={24} />
+                                                    <img src={lightIcon} alt={t.settings.lightTheme} width={20} height={20} />
                                                 </button>
                                                 <button className={styles.themeGroupOption} onClick={() => handleThemeSelect('dark')} title={t.settings.darkTheme} aria-pressed={activeIndex === 2}>
-                                                    <img src={darkIcon} alt={t.settings.darkTheme} width={24} height={24} />
+                                                    <img src={darkIcon} alt={t.settings.darkTheme} width={20} height={20} />
                                                 </button>
                                             </div>
                                             <button
@@ -620,33 +634,42 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                                                 title={t.settings.defaultTheme}
                                                 aria-pressed={isDefaultTheme}
                                             >
-                                                <img src={defaultIcon} alt={t.settings.defaultTheme} width={24} height={24} />
+                                                <img src={defaultIcon} alt={t.settings.defaultTheme} width={20} height={20} />
                                             </button>
                                         </div>
 
                                         <div className={`${styles.textureSectionWrapper} ${!isDefaultTheme && !wallpaper ? styles.textureSectionWrapperOpen : ''}`}>
                                             <div className={styles.textureSection}>
+                                                <div
+                                                    className={styles.textureHighlight}
+                                                    style={{
+                                                        transform: `translateX(${Math.max(0, (['none', 'point', 'cross', 'globe'] as const).indexOf(texture)) * 100}%)`,
+                                                    }}
+                                                    aria-hidden="true"
+                                                />
                                                 <button
-                                                    className={`${styles.textureOption} ${texture === 'none' ? styles.textureOptionActive : ''}`}
+                                                    className={styles.textureOption}
                                                     onClick={() => handleTextureSelect('none')}
                                                     title={t.settings.noTexture}
+                                                    aria-pressed={texture === 'none'}
                                                 >
                                                     <div className={styles.texturePreviewNone}>
-                                                        <img src={slashIcon} alt={t.settings.noTexture} width={24} height={24} />
+                                                        <img src={slashIcon} alt={t.settings.noTexture} width={20} height={20} />
                                                     </div>
                                                 </button>
-                                                {(['point', 'cross'] as const).map(textureId => {
+                                                {(['point', 'cross', 'globe'] as const).map(textureId => {
                                                     const pattern = TEXTURE_PATTERNS[textureId];
-                                                    const Icon = textureId === 'point' ? circleIcon : crossIcon;
+                                                    const Icon = textureId === 'point' ? circleIcon : textureId === 'cross' ? crossIcon : globeIcon;
                                                     return (
                                                         <button
                                                             key={textureId}
-                                                            className={`${styles.textureOption} ${texture === textureId ? styles.textureOptionActive : ''}`}
+                                                            className={styles.textureOption}
                                                             onClick={() => handleTextureSelect(textureId)}
                                                             title={language === 'zh' ? pattern.nameZh : pattern.name}
+                                                            aria-pressed={texture === textureId}
                                                         >
                                                             <div className={styles.texturePreviewNone}>
-                                                                <img src={Icon} alt={pattern.name} width={24} height={24} />
+                                                                <img src={Icon} alt={pattern.name} width={20} height={20} />
                                                             </div>
                                                         </button>
                                                     );
@@ -656,38 +679,62 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
 
                                         <div className={styles.colorOptionsContainer}>
                                             {GRADIENT_PRESETS.map(preset => {
-                                                let displayColor = '';
                                                 const isThemeDefault = preset.id === 'theme-default';
+                                                const isActive = !wallpaper && activeColorId === preset.id;
+                                                const currentSkyMode = isActive ? skyTimeMode : 'auto';
+                                                const currentSkyLabel = SKY_TIME_MODE_LABELS[currentSkyMode][language];
+
+                                                const isDarkTheme = theme === 'dark' || (followSystem && systemTheme === 'dark');
+                                                let displayColor = '';
                                                 if (isThemeDefault) {
-                                                    displayColor = 'var(--color-bg-secondary)';
+                                                    displayColor = isDefaultTheme
+                                                        ? (isActive ? defaultSkyGradient : getSkyGradientForMode('auto'))
+                                                        : (isDarkTheme ? DEFAULT_THEME_COLORS.dark : DEFAULT_THEME_COLORS.light);
                                                 } else if (isDefaultTheme) {
                                                     displayColor = preset.gradient;
                                                 } else {
-                                                    const isDarkTheme = theme === 'dark' || (followSystem && systemTheme === 'dark');
                                                     displayColor = isDarkTheme && 'solidDark' in preset ? preset.solidDark : preset.solid;
                                                 }
 
-                                                const isActive = !wallpaper && activeColorId === preset.id;
+                                                const skyTooltipText = !isActive
+                                                    ? t.settings.skyModeTooltipInactive
+                                                    : skyTimeMode === 'auto'
+                                                        ? t.settings.skyModeTooltipAuto
+                                                        : t.settings.skyModeTooltipLocked.replace('{mode}', currentSkyLabel);
+
                                                 return (
                                                     <button
                                                         key={preset.id}
-                                                        className={`${styles.colorOption} ${isActive ? styles.colorOptionActive : ''}`}
+                                                        ref={isThemeDefault ? defaultColorBtnRef : undefined}
+                                                        className={`${styles.colorOption} ${isActive ? styles.colorOptionActive : ''} ${isThemeDefault && isDefaultTheme ? styles.skyModeOption : ''}`}
                                                         onClick={() => handleGradientSelect(preset.id)}
-                                                        title={language === 'en' ? preset.nameEn : preset.name}
+                                                        onMouseEnter={isThemeDefault && isDefaultTheme ? () => setShowSkyModeTooltip(true) : undefined}
+                                                        onMouseLeave={isThemeDefault && isDefaultTheme ? () => setShowSkyModeTooltip(false) : undefined}
+                                                        onFocus={isThemeDefault && isDefaultTheme ? () => setShowSkyModeTooltip(true) : undefined}
+                                                        onBlur={isThemeDefault && isDefaultTheme ? () => setShowSkyModeTooltip(false) : undefined}
+                                                        title={isThemeDefault && isDefaultTheme ? undefined : (language === 'en' ? preset.nameEn : preset.name)}
+                                                        aria-label={isThemeDefault && isDefaultTheme ? `${currentSkyLabel} - ${skyTooltipText}` : (language === 'en' ? preset.nameEn : preset.name)}
                                                         aria-pressed={isActive}
                                                         style={{ background: displayColor }}
                                                     >
-                                                        {isThemeDefault && (
-                                                            <img
-                                                                src={asteriskIcon}
-                                                                alt=""
-                                                                width={24}
-                                                                height={24}
-                                                            />
+                                                        {isThemeDefault && isDefaultTheme && (
+                                                            <span className={styles.skyModeLabel}>
+                                                                {currentSkyLabel}
+                                                            </span>
                                                         )}
                                                     </button>
                                                 );
                                             })}
+                                            {isDefaultTheme && showSkyModeTooltip && (
+                                                <Tooltip
+                                                    text={(!wallpaper && activeColorId === 'theme-default')
+                                                        ? (skyTimeMode === 'auto'
+                                                            ? t.settings.skyModeTooltipAuto
+                                                            : t.settings.skyModeTooltipLocked.replace('{mode}', SKY_TIME_MODE_LABELS[skyTimeMode][language]))
+                                                        : t.settings.skyModeTooltipInactive}
+                                                    targetRef={defaultColorBtnRef}
+                                                />
+                                            )}
                                         </div>
 
                                         <div className={styles.wallpaperSection}>
@@ -853,15 +900,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                                             </WidgetPreview>
                                             <WidgetPreview size={CLOCK_WIDGET_SIZE} addLabel={t.settings.addClockWidget}
                                                 onAdd={handleAddClockWidget}>
-                                                {scale => <ClockWidget scale={scale} cornerRadius={CLOCK_WIDGET_CORNER_RADIUS} />}
+                                                {scale => <ClockWidget preview scale={scale} cornerRadius={CLOCK_WIDGET_CORNER_RADIUS} />}
                                             </WidgetPreview>
                                             <WidgetPreview size={ANALOG_CLOCK_WIDGET_SIZE} addLabel={t.settings.addAnalogClockWidget}
                                                 onAdd={handleAddAnalogClockWidget}>
-                                                {scale => <AnalogClockWidget scale={scale} cornerRadius={ANALOG_CLOCK_WIDGET_CORNER_RADIUS} />}
+                                                {scale => <AnalogClockWidget preview scale={scale} cornerRadius={ANALOG_CLOCK_WIDGET_CORNER_RADIUS} />}
                                             </WidgetPreview>
                                             <WidgetPreview size={ANALOG_CLOCK_WIDGET_SIZE} addLabel={t.settings.addRoundedAnalogClockWidget}
                                                 onAdd={handleAddRoundedAnalogClockWidget}>
-                                                {scale => <AnalogClockWidget scale={scale} shape="roundedSquare" cornerRadius={ANALOG_CLOCK_WIDGET_CORNER_RADIUS} />}
+                                                {scale => <AnalogClockWidget preview scale={scale} shape="roundedSquare" cornerRadius={ANALOG_CLOCK_WIDGET_CORNER_RADIUS} />}
                                             </WidgetPreview>
                                             <WidgetPreview size={WIDGET_SIZE} addLabel={t.settings.addFlipClockWidget}
                                                 onAdd={() => handleAddProductivityWidget('flipClock')}>

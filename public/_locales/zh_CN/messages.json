@@ -1,0 +1,10 @@
+{
+    "extName": {
+        "message": "Eclipse Tab",
+        "description": "扩展名称"
+    },
+    "extDescription": {
+        "message": "个人化新标签页浏览器扩展，将简洁的 Dock 启动栏与随手可用的自由白板融为一体。",
+        "description": "扩展简介"
+    }
+}

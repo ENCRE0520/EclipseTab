@@ -37,6 +37,7 @@ interface AppConfig {
   texture: string;
   gradient: string | null;
   solidGradient: string | null;
+  skyTimeMode: string;
   openInNewTab: boolean;
 }
 
@@ -48,6 +49,7 @@ const DEFAULT_CONFIG: AppConfig = {
   texture: 'point',
   gradient: null,
   solidGradient: null,
+  skyTimeMode: 'auto',
   openInNewTab: true,
 };
 
@@ -210,6 +212,14 @@ export const storage = {
 
   saveGradient(gradient: string | null): void {
     this.updateConfig({ gradient });
+  },
+
+  getSkyTimeMode(): string {
+    return this.getConfig().skyTimeMode || 'auto';
+  },
+
+  saveSkyTimeMode(skyTimeMode: string): void {
+    this.updateConfig({ skyTimeMode });
   },
 
   getOpenInNewTab(): boolean {

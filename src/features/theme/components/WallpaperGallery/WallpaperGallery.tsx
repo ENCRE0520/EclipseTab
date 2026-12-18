@@ -93,7 +93,7 @@ export const WallpaperGallery: React.FC<WallpaperGalleryProps> = React.memo(({
                 disabled={isUploading}
                 title="Upload Wallpaper"
             >
-                <img src={wallpaperIcon} alt="" width={24} height={24} />
+                <img src={wallpaperIcon} alt="" width={20} height={20} />
             </button>
 
             {/* Recent Wallpapers */}

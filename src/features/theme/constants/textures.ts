@@ -12,13 +12,13 @@
 import circleSvgRaw from '@/assets/icons/texture background/Circle.svg?raw';
 import crossSvgRaw from '@/assets/icons/texture background/Cross.svg?raw';
 
-export type TextureId = 'none' | 'point' | 'cross';
+export type TextureId = 'none' | 'point' | 'cross' | 'globe';
 
 export interface TexturePattern {
     id: TextureId;
     name: string;
     nameZh: string;
-    svgRaw: string;      // 来自文件的原始 SVG 标记
+    svgRaw: string;      // 来自文件的原始 SVG 标记（非平铺纹理为空）
     iconSize: number;    // 图标的显示尺寸 (像素，缩放 SVG)
     tileSize: number;    // 重复单元格尺寸 (像素，控制密度/间距)
     supportsColor: boolean;
@@ -48,7 +48,7 @@ export const TEXTURE_PATTERNS: Record<Exclude<TextureId, 'none'>, TexturePattern
         name: 'Circle',
         nameZh: '圆点',
         svgRaw: prepareSvg(circleSvgRaw),
-        iconSize: 20,
+        iconSize: 16,
         tileSize: 36,
         supportsColor: true,
     },
@@ -58,8 +58,18 @@ export const TEXTURE_PATTERNS: Record<Exclude<TextureId, 'none'>, TexturePattern
         name: 'Cross',
         nameZh: '叉号',
         svgRaw: prepareSvg(crossSvgRaw),
-        iconSize: 20,
+        iconSize: 16,
         tileSize: 54,
+        supportsColor: true,
+    },
+
+    globe: {
+        id: 'globe',
+        name: 'Globe',
+        nameZh: '地球',
+        svgRaw: '',
+        iconSize: 0,
+        tileSize: 0,
         supportsColor: true,
     },
 };
@@ -78,8 +88,10 @@ export const TEXTURE_PATTERNS: Record<Exclude<TextureId, 'none'>, TexturePattern
  */
 export function generateTextureDataUrl(textureId: Exclude<TextureId, 'none'>, color: string = 'rgba(128, 128, 128, 0.1)'): string {
     const pattern = TEXTURE_PATTERNS[textureId];
-    if (!pattern) {
-        console.warn(`Texture pattern "${textureId}" not found`);
+    if (!pattern || !pattern.svgRaw) {
+        if (!pattern) {
+            console.warn(`Texture pattern "${textureId}" not found`);
+        }
         return '';
     }
 
@@ -113,7 +125,7 @@ export function generateTextureDataUrl(textureId: Exclude<TextureId, 'none'>, co
  * @returns CSS background-size 值
  */
 export function getTextureSize(textureId: Exclude<TextureId, 'none'> | 'none'): string {
-    if (textureId === 'none') {
+    if (textureId === 'none' || textureId === 'globe') {
         return 'cover';
     }
     const pattern = TEXTURE_PATTERNS[textureId];

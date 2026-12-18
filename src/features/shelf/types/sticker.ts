@@ -42,6 +42,7 @@ export interface Sticker {
         duration: number; // seconds
         remaining: number; // paused seconds
         endsAt: number | null; // absolute timestamp; survives reload and sleep
+        paused?: boolean; // distinguishes paused state from fresh/idle state across reloads
     };
     countdown?: { title: string; date: string }; // local calendar date, YYYY-MM-DD
 }

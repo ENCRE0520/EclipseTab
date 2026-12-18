@@ -1,14 +1,14 @@
 import { useId, useState } from 'react';
 import { useLanguage } from '@/shared/context/LanguageContext';
 import { CalendarGrid } from './CalendarWidget';
-import { WidgetFrame, useWidgetNow } from './WidgetFrame';
+import { WidgetFrame, useWidgetMinute } from './WidgetFrame';
 import styles from './Widgets.module.css';
 
 export function DateClockWidget({ scale = 1, preview = false }: { scale?: number; preview?: boolean }) {
     const { language, t } = useLanguage();
     const zh = language === 'zh';
     const locale = zh ? 'zh-CN' : 'en-US';
-    const now = useWidgetNow(1000, preview);
+    const now = useWidgetMinute(preview);
     const [calendarOpen, setCalendarOpen] = useState(false);
     const calendarId = useId();
     const time = [now.getHours(), now.getMinutes()].map(part => String(part).padStart(2, '0')).join(':');

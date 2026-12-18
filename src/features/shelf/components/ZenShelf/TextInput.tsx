@@ -6,6 +6,7 @@ import { useLanguage } from '@/shared/context/LanguageContext';
 import plusIcon from '@/assets/icons/sticker-plus.svg';
 import minusIcon from '@/assets/icons/sticker-minus.svg';
 import checkCircleIcon from '@/assets/icons/sticker-todo.svg';
+import checkIcon from '@/assets/icons/for-checkbox.svg';
 import linkIcon from '@/assets/icons/sticker-link.svg';
 import { LinkCardMetadata } from '@/shared/types';
 import { fetchLinkPreview } from '@/shared/utils/linkPreview';
@@ -58,6 +59,7 @@ interface TextInputProps {
     initialText?: string;
     initialStyle?: { color: string; textAlign: 'left' | 'center' | 'right'; fontSize?: number };
     initialHasCheckbox?: boolean;
+    initialIsChecked?: boolean;
     initialLinkCard?: LinkCardMetadata;
     onSubmit: (content: string, style?: { color: string; textAlign: 'left' | 'center' | 'right'; fontSize: number }, hasCheckbox?: boolean, linkCard?: LinkCardMetadata, positionOffset?: { x: number; y: number }) => void;
     onCancel: () => void;
@@ -69,10 +71,11 @@ export interface TextInputHandle {
     saveNow: () => void;
 }
 
-export const TextInput = forwardRef<TextInputHandle, TextInputProps>(({ x, y, initialText = '', initialStyle, initialHasCheckbox = false, initialLinkCard, onSubmit, onCancel, viewportScale }, ref) => {
+export const TextInput = forwardRef<TextInputHandle, TextInputProps>(({ x, y, initialText = '', initialStyle, initialHasCheckbox = false, initialIsChecked = false, initialLinkCard, onSubmit, onCancel, viewportScale }, ref) => {
     const { t } = useLanguage();
     const { theme } = useThemeData();
     const inputRef = useRef<HTMLDivElement>(null);
+    const inputBoxRef = useRef<HTMLDivElement>(null);
     const inputWrapperRef = useRef<HTMLDivElement>(null);
     const toolbarRef = useRef<HTMLDivElement>(null);
     const containerRef = useRef<HTMLDivElement>(null);
@@ -86,12 +89,16 @@ export const TextInput = forwardRef<TextInputHandle, TextInputProps>(({ x, y, in
         (initialStyle?.fontSize as number) || getLastFontSize()
     );
     const [hasCheckbox, setHasCheckbox] = useState<boolean>(initialHasCheckbox);
+    const [isChecked, setIsChecked] = useState<boolean>(initialIsChecked);
     const [isExiting, setIsExiting] = useState(false);
     const [isEntering, setIsEntering] = useState(() => !initialText);
     const [isPreviewExiting, setIsPreviewExiting] = useState(false);
     const [editText, setEditText] = useState(() => markdownToEditableText(initialText));
     const [linkCard, setLinkCard] = useState<LinkCardMetadata | undefined>(initialLinkCard);
     const [isFetchingLinkCard, setIsFetchingLinkCard] = useState(false);
+    const [isInputFocused, setIsInputFocused] = useState(false);
+    const [caretStyle, setCaretStyle] = useState<React.CSSProperties | null>(null);
+    const [caretBlinkKey, setCaretBlinkKey] = useState(0);
     const trimmedEditText = editText.trim();
     const hasContent = !!markdownToPlainText(editText).trim();
     const detectedUrl = getSinglePlainUrl(trimmedEditText);
@@ -137,10 +144,13 @@ export const TextInput = forwardRef<TextInputHandle, TextInputProps>(({ x, y, in
         setLinkCard(initialLinkCard);
     }, [initialLinkCard, initialText]);
 
-    // 挂载时聚焦并仅对工具栏播放入场动画
+    // 挂载时聚焦并仅对工具栏面板播放入场动画（避免父容器形成 backdrop root 导致模糊失效）
     useEffect(() => {
         if (toolbarRef.current) {
-            scaleFadeIn(toolbarRef.current, 200);
+            const panels = Array.from(toolbarRef.current.children).filter(
+                (el): el is HTMLElement => el instanceof HTMLElement
+            );
+            panels.forEach(panel => scaleFadeIn(panel, 200));
         }
         if (inputRef.current) {
             inputRef.current.focus();
@@ -172,6 +182,72 @@ export const TextInput = forwardRef<TextInputHandle, TextInputProps>(({ x, y, in
         }
     }, [fontSize]);
 
+    // 计算独立自定义光标位置（不参与文字描边滤镜，空状态时位于占位符左侧）
+    const updateCaretPosition = useCallback((resetBlink: boolean = false) => {
+        const inputEl = inputRef.current;
+        const boxEl = inputBoxRef.current;
+        if (!inputEl || !boxEl || document.activeElement !== inputEl || linkCard || isExiting) {
+            setCaretStyle(null);
+            return;
+        }
+
+        const computed = window.getComputedStyle(inputEl);
+        const paddingLeft = parseFloat(computed.paddingLeft) || 16;
+        const paddingTop = parseFloat(computed.paddingTop) || 12;
+        const caretWidth = Math.max(2.5, Math.min(4, Number((fontSize * 0.075).toFixed(1))));
+        const defaultHeight = Math.round(fontSize * 0.94);
+
+        if (inputEl.matches(':empty')) {
+            const left = hasCheckbox ? paddingLeft - 4 : paddingLeft - 6;
+            const lineHeight = fontSize * 0.95;
+            const top = paddingTop + (lineHeight - defaultHeight) / 2;
+            setCaretStyle({ left, top, width: caretWidth, height: defaultHeight });
+            if (resetBlink) setCaretBlinkKey(k => k + 1);
+            return;
+        }
+
+        const selection = window.getSelection();
+        if (!selection || selection.rangeCount === 0 || !inputEl.contains(selection.anchorNode)) {
+            setCaretStyle(null);
+            return;
+        }
+        if (!selection.isCollapsed) {
+            setCaretStyle(null);
+            return;
+        }
+
+        const range = selection.getRangeAt(0);
+        const boxRect = boxEl.getBoundingClientRect();
+        const rects = range.getClientRects();
+        const rect = rects.length > 0 ? rects[0] : range.getBoundingClientRect();
+
+        if (rect && (rect.height > 0 || rect.left > 0 || rect.top > 0)) {
+            const height = rect.height > 0 ? Math.max(rect.height * 0.92, fontSize * 0.85) : defaultHeight;
+            const top = rect.top - boxRect.top + (rect.height > 0 ? (rect.height - height) / 2 : 0);
+            const left = rect.left - boxRect.left;
+            setCaretStyle({ left, top, width: caretWidth, height });
+        } else {
+            const top = Math.max(paddingTop, boxRect.height - paddingTop - defaultHeight);
+            setCaretStyle({ left: paddingLeft, top, width: caretWidth, height: defaultHeight });
+        }
+        if (resetBlink) setCaretBlinkKey(k => k + 1);
+    }, [fontSize, hasCheckbox, isExiting, linkCard]);
+
+    useEffect(() => {
+        const handleSelectionChange = () => {
+            if (document.activeElement === inputRef.current) {
+                updateCaretPosition(true);
+            }
+        };
+        document.addEventListener('selectionchange', handleSelectionChange);
+        return () => document.removeEventListener('selectionchange', handleSelectionChange);
+    }, [updateCaretPosition]);
+
+    useEffect(() => {
+        const rafId = requestAnimationFrame(() => updateCaretPosition(false));
+        return () => cancelAnimationFrame(rafId);
+    }, [editText, fontSize, hasCheckbox, isInputFocused, linkCard, updateCaretPosition]);
+
     // 触发工具栏和输入框的出场动画
     const triggerExit = useCallback((callback: () => void, animateInput: boolean = true) => {
         if (isExiting) return;
@@ -186,7 +262,16 @@ export const TextInput = forwardRef<TextInputHandle, TextInputProps>(({ x, y, in
         }
 
         if (toolbarRef.current) {
-            scaleFadeOut(toolbarRef.current, 150, callback);
+            const panels = Array.from(toolbarRef.current.children).filter(
+                (el): el is HTMLElement => el instanceof HTMLElement
+            );
+            if (panels.length > 0) {
+                panels.forEach((panel, index) => {
+                    scaleFadeOut(panel, 150, index === 0 ? callback : undefined);
+                });
+            } else {
+                scaleFadeOut(toolbarRef.current, 150, callback);
+            }
         } else {
             callback();
         }
@@ -453,10 +538,19 @@ export const TextInput = forwardRef<TextInputHandle, TextInputProps>(({ x, y, in
             ].filter(Boolean).join(' ')}>
                 {hasCheckbox && (
                     <button
-                        className={styles.textStickerCheckbox}
+                        type="button"
+                        className={`${styles.textStickerCheckbox} ${isChecked ? styles.textStickerCheckboxChecked : ''}`}
                         style={{ cursor: 'default', pointerEvents: 'none' }}
-                        disabled
-                    />
+                        tabIndex={-1}
+                        aria-hidden="true"
+                    >
+                        {isChecked && (
+                            <span
+                                className={styles.toolbarIcon}
+                                style={{ WebkitMaskImage: `url(${checkIcon})`, maskImage: `url(${checkIcon})`, backgroundColor: 'var(--black)', width: 'var(--icon-size-sm)', height: 'var(--icon-size-sm)', position: 'absolute', left: '50%', top: '50%', transform: 'translate(-50%, -50%)' }}
+                            />
+                        )}
+                    </button>
                 )}
                 {linkCard ? (
                     <article className={`${styles.linkCardSticker} ${!linkCard.imageUrl ? styles.noImage : ''}`}>
@@ -474,23 +568,48 @@ export const TextInput = forwardRef<TextInputHandle, TextInputProps>(({ x, y, in
                         </div>
                     </article>
                 ) : (
-                    <div
-                        ref={inputRef}
-                        className={styles.stickerPreviewInput}
-                        contentEditable
-                        suppressContentEditableWarning
-                        style={{
-                            color: getThemeAwareColor(textColor, theme),
-                            textAlign: textAlign,
-                            fontSize: `${fontSize}px`,
-                        }}
-                        onInput={syncInputState}
-                        onKeyUp={syncInputState}
-                        onKeyDown={handleKeyDown}
-                        onPaste={handlePaste}
-                        onClick={(e) => e.stopPropagation()}
-                        data-placeholder={t.textInput.placeholder}
-                    />
+                    <div ref={inputBoxRef} className={styles.stickerInputBox}>
+                        <div
+                            ref={inputRef}
+                            className={styles.stickerPreviewInput}
+                            contentEditable
+                            suppressContentEditableWarning
+                            style={{
+                                color: getThemeAwareColor(textColor, theme),
+                                textAlign: textAlign,
+                                fontSize: `${fontSize}px`,
+                            }}
+                            onFocus={() => {
+                                setIsInputFocused(true);
+                                requestAnimationFrame(() => updateCaretPosition(true));
+                            }}
+                            onBlur={() => {
+                                setIsInputFocused(false);
+                                setCaretStyle(null);
+                            }}
+                            onInput={() => {
+                                syncInputState();
+                                requestAnimationFrame(() => updateCaretPosition(true));
+                            }}
+                            onKeyUp={() => {
+                                syncInputState();
+                                requestAnimationFrame(() => updateCaretPosition(true));
+                            }}
+                            onMouseUp={() => requestAnimationFrame(() => updateCaretPosition(true))}
+                            onKeyDown={handleKeyDown}
+                            onPaste={handlePaste}
+                            onClick={(e) => e.stopPropagation()}
+                            data-placeholder={t.textInput.placeholder}
+                        />
+                        {isInputFocused && caretStyle && (
+                            <span
+                                key={caretBlinkKey}
+                                className={styles.stickerCustomCaret}
+                                style={caretStyle}
+                                aria-hidden="true"
+                            />
+                        )}
+                    </div>
                 )}
             </div>
 
@@ -570,7 +689,11 @@ export const TextInput = forwardRef<TextInputHandle, TextInputProps>(({ x, y, in
                     {/* 复选框切换按钮 */}
                     <button
                         className={`${styles.toolbarCheckboxBtn} ${hasCheckbox ? styles.active : ''}`}
-                        onClick={() => setHasCheckbox(!hasCheckbox)}
+                        onClick={() => {
+                            const next = !hasCheckbox;
+                            setHasCheckbox(next);
+                            if (!next) setIsChecked(false);
+                        }}
                         title={hasCheckbox ? 'Remove Checkbox' : 'Add Checkbox'}
                     >
                         <span className={`${styles.toolbarIcon} ${styles.toolbarTodoIcon}`} style={{ WebkitMaskImage: `url(${checkCircleIcon})`, maskImage: `url(${checkCircleIcon})` }} />

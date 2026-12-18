@@ -31,6 +31,11 @@ export const SEARCH_ENGINES: SearchEngine[] = [
     name: 'Ecosia',
     url: 'https://www.ecosia.org/search?q=',
   },
+  {
+    id: 'yandex',
+    name: 'Yandex',
+    url: 'https://yandex.com/search/?text=',
+  },
 ];
 
 // 默认使用 Google 搜索引擎
