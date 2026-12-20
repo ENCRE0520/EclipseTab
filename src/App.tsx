@@ -232,8 +232,15 @@ function App() {
             <feComponentTransfer in="blurred" result="rounded">
               <feFuncA type="discrete" tableValues="0 1" />
             </feComponentTransfer>
-            {/* 步骤4: 将圆角轮廓填充为 --color-sticker-stroke (动态更新) */}
-            <feFlood floodColor="white" result="white" />
+            {/* 步骤4: 将圆角轮廓填充为 --color-sticker-stroke，并随主题同步平滑过渡 */}
+            <feFlood
+              floodColor="white"
+              style={{
+                floodColor: 'var(--color-sticker-stroke)',
+                transition: 'flood-color var(--transition-theme)',
+              }}
+              result="white"
+            />
             <feComposite in="white" in2="rounded" operator="in" result="stroke" />
             {/* 步骤5: 将描边放在原始图形下方 */}
             <feMerge>

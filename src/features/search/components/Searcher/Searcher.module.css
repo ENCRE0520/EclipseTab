@@ -14,6 +14,10 @@
   /* 最小宽度约束 */
   min-width: 520px;
   box-shadow: var(--shadow-small);
+  transition: background-color var(--transition-theme),
+    border-color var(--transition-theme),
+    color var(--transition-theme),
+    box-shadow var(--transition-theme);
 }
 
 /* 内层容器 - 包含搜索输入和按钮 */
@@ -28,7 +32,10 @@
   box-shadow: var(--shadow-small);
   position: relative;
   transform: translateY(0);
-  transition: transform var(--transition-medium), box-shadow var(--transition-medium), filter var(--transition-medium);
+  transition: transform var(--transition-medium),
+    box-shadow var(--transition-medium),
+    filter var(--transition-medium),
+    background-color var(--transition-theme);
 }
 
 /* 分隔线 */
@@ -73,6 +80,7 @@
   color: var(--color-glass-muted, var(--color-text-secondary));
   white-space: nowrap;
   margin: 0;
+  transition: color var(--transition-theme);
 }
 
 /* 搜索工具区域 */
@@ -122,6 +130,9 @@
   border: none;
   flex-shrink: 0;
   color: inherit;
+  transition: background-color var(--transition-theme),
+    color var(--transition-theme),
+    box-shadow var(--transition-theme);
 }
 
 /* 星号图标 */
@@ -157,6 +168,7 @@
 .searchInput::placeholder {
   color: var(--color-glass-muted, var(--color-text-secondary));
   opacity: var(--opacity-disabled);
+  transition: color var(--transition-theme);
 }
 
 /* 搜索按钮图标 */
@@ -167,6 +179,7 @@
   width: var(--search-icon-size);
   height: var(--search-icon-size);
   color: var(--color-glass-muted, var(--color-text-secondary));
+  transition: color var(--transition-theme);
 }
 
 /* 搜索按钮文本 */

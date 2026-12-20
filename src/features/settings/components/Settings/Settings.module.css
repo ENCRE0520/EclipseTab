@@ -13,7 +13,10 @@
     border-radius: var(--radius-default);
     padding: var(--spacing-padding-extrasmall);
     cursor: pointer;
-    transition: opacity var(--transition-medium), transform var(--transition-normal);
+    transition: opacity var(--transition-medium),
+        transform var(--transition-normal),
+        background-color var(--transition-theme),
+        border-color var(--transition-theme);
     opacity: 0;
     pointer-events: none;
     z-index: var(--z-modal);
@@ -35,6 +38,7 @@
     box-shadow: var(--shadow-small);
     width: var(--control-height-lg);
     height: var(--control-height-lg);
+    transition: background-color var(--transition-theme), box-shadow var(--transition-theme);
 }
 
 /* 设置按钮图标 */
@@ -42,4 +46,5 @@
     width: var(--editor-icon-size);
     height: var(--editor-icon-size);
     color: var(--color-text-primary);
+    transition: color var(--transition-theme);
 }

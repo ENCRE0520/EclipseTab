@@ -18,7 +18,6 @@ function FlipPlate({ value, previous }: { value: string; previous?: string }) {
                     <span className={`${styles.flipHalf} ${styles.flipLower} ${styles.flipIncoming}`}><span>{value}</span></span>
                 </span>
             )}
-            <span className={styles.flipHinge} />
         </span>
     );
 }

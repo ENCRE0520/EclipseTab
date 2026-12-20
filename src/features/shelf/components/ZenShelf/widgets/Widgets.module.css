@@ -20,12 +20,13 @@
     isolation: isolate;
     border-radius: calc(var(--widget-radius) * var(--widget-scale, 1));
     corner-shape: var(--widget-corner-shape);
-    filter: drop-shadow(var(--shadow-sticker-rest));
-    transition: filter var(--transition-smooth);
 }
 
 :global([data-theme='default']) .frame {
     --widget-surface: var(--color-glass-surface);
+}
+
+:global([data-theme='default']) .frame::before {
     backdrop-filter: blur(var(--backdrop-blur-medium));
     -webkit-backdrop-filter: blur(var(--backdrop-blur-medium));
 }
@@ -33,7 +34,8 @@
 :global([data-theme='light']) .frame { --widget-surface: var(--gray-200); }
 :global([data-theme='dark']) .frame { --widget-surface: var(--gray-800); }
 
-/* 底色延伸到描边下方，避免分别栅格化的圆角之间露出壁纸。 */
+/* 底色延伸到描边下方，避免分别栅格化的圆角之间露出壁纸；
+   毛玻璃与投影统一承载在 ::before 上，避免 filter 与 backdrop-filter 同层叠加导致透明主题边缘闪烁。 */
 .frame::before {
     content: '';
     position: absolute;
@@ -43,6 +45,8 @@
     corner-shape: var(--widget-corner-shape);
     background: var(--widget-surface);
     border: var(--sticker-outline-width) solid var(--color-widget-border, var(--color-sticker-stroke));
+    box-shadow: var(--shadow-sticker-rest);
+    transition: background-color var(--transition-theme), border-color var(--transition-theme), box-shadow var(--transition-smooth);
     pointer-events: none;
 }
 
@@ -74,6 +78,7 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
+    transition: color var(--transition-theme);
 }
 
 :global([data-theme='default']) .surface {
@@ -154,6 +159,7 @@
 .shakeClockHour {
     background: var(--gray-900);
     color: var(--white);
+    transition: background-color var(--transition-theme), color var(--transition-theme);
 }
 
 :global([data-theme='default']) .shakeClockHour {
@@ -169,6 +175,7 @@
 .shakeClockMinute {
     background: var(--white);
     color: var(--gray-900);
+    transition: background-color var(--transition-theme), color var(--transition-theme);
 }
 
 :global([data-theme='default']) .shakeClockMinute {
@@ -188,36 +195,97 @@
     letter-spacing: -0.035em;
 }
 
-.surface.flipClock {
-    justify-content: center;
-    padding: 12px;
+/* 海报时钟：外轮廓 + 纤细等宽阶梯数字（小时深色、分钟中性灰，与全站浅色/深色/毛玻璃色系一致） */
+.surface.posterClock {
+    --poster-clock-halo: var(--white);
+    --poster-clock-hour: var(--gray-900);
+    --poster-clock-minute: #8e8e93;
+    padding: 0;
     background: transparent;
+}
+
+:global([data-theme='default']) .surface.posterClock {
+    --poster-clock-halo: var(--white-alpha-85);
+    --poster-clock-hour: rgb(28 28 30 / 88%);
+    --poster-clock-minute: rgb(118 118 124 / 88%);
+}
+
+:global([data-theme='dark']) .surface.posterClock {
+    --poster-clock-halo: #3e3e42;
+    --poster-clock-hour: var(--gray-100);
+    --poster-clock-minute: #8e8e93;
+}
+
+.posterClockStage {
+    position: relative;
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+.posterClockSvg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+
+.posterClockHalo {
+    fill: var(--poster-clock-halo);
+    stroke: var(--poster-clock-halo);
+    transition: fill var(--transition-theme), stroke var(--transition-theme);
+}
+
+.posterClockHour {
+    fill: var(--poster-clock-hour);
+    transition: fill var(--transition-theme);
+}
+
+.posterClockMinute {
+    fill: var(--poster-clock-minute);
+    transition: fill var(--transition-theme);
+}
+
+.surface.flipClock {
+    --flip-upper-bg: var(--gray-900);
+    --flip-lower-bg: #262629;
+    --flip-upper-ink: #ececef;
+    --flip-lower-ink: var(--white);
+    --flip-colon: var(--gray-400);
+    justify-content: center;
+    padding: 14px;
+    background: transparent;
+}
+
+:global([data-theme='default']) .surface.flipClock {
+    --flip-colon: rgb(28 28 30 / 45%);
+}
+
+:global([data-theme='dark']) .surface.flipClock {
+    --flip-upper-bg: #18181a;
+    --flip-lower-bg: #202023;
+    --flip-upper-ink: #e8e8ec;
+    --flip-lower-ink: var(--gray-100);
+    --flip-colon: var(--gray-500);
 }
 
 .flipDisplay {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 8px minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) 6px minmax(0, 1fr);
     align-items: center;
     gap: 5px;
-    padding: 8px;
-    border-radius: 18px;
-    background: linear-gradient(#141414, #202020);
-    box-shadow: inset 0 2px 4px #0009, 0 1px 1px #fff6, 0 -1px 1px #0004;
-}
-
-:global([data-theme='dark']) .flipDisplay {
-    box-shadow: inset 0 2px 4px #000a, 0 1px 1px #fff2, 0 -1px 1px #0006;
 }
 
 .flipPlate {
+    --plate-height: 176px;
     --fold-duration: 200ms;
     --land-duration: 280ms;
     position: relative;
-    height: 168px;
-    perspective: 460px;
-    font-size: 160px;
+    height: var(--plate-height);
+    perspective: 520px;
+    font-size: 162px;
     font-variation-settings: var(--widget-flip-axes);
-    font-weight: 480;
+    font-weight: 500;
     line-height: 1;
     font-variant-numeric: tabular-nums;
 }
@@ -225,76 +293,51 @@
 .flipHalf {
     position: absolute;
     inset-inline: 0;
-    height: 50%;
+    height: calc(50% - 1px);
     overflow: hidden;
+    transition: background-color var(--transition-theme), color var(--transition-theme);
 }
 
 .flipHalf > span {
     position: absolute;
     inset-inline: 0;
     display: grid;
-    height: 200%;
+    height: var(--plate-height);
     place-items: center;
 }
 
 .flipUpper {
     top: 0;
-    border-radius: 11px 11px 0 0;
-    background: linear-gradient(#373737, #282828);
-    box-shadow: inset 0 1px 0 #fff2;
-    color: #f2f2f2;
+    border-radius: 16px 16px 3px 3px;
+    background: var(--flip-upper-bg);
+    color: var(--flip-upper-ink);
 }
 
 .flipUpper > span { top: 0; }
 
 .flipLower {
     bottom: 0;
-    border-radius: 0 0 11px 11px;
-    background: linear-gradient(#404040, #303030);
-    box-shadow: inset 0 -2px 1px #0004;
-    color: #fff;
+    border-radius: 3px 3px 16px 16px;
+    background: var(--flip-lower-bg);
+    color: var(--flip-lower-ink);
 }
 
 .flipLower > span { bottom: 0; }
 
-.flipHinge {
-    position: absolute;
-    z-index: 3;
-    inset: 50% 0 auto;
-    height: 1px;
-    background: #171717;
-    box-shadow: 0 1px 0 #fff1;
-}
-
-.flipHinge::before,
-.flipHinge::after {
-    content: '';
-    position: absolute;
-    top: -4px;
-    width: 3px;
-    height: 9px;
-    border-radius: 2px;
-    background: linear-gradient(#696969, #414141);
-    box-shadow: 0 1px 1px #0008;
-}
-
-.flipHinge::before { left: 0; }
-.flipHinge::after { right: 0; }
-
 .flipColon {
     display: grid;
     justify-items: center;
-    gap: 10px;
+    gap: 12px;
 }
 
 .flipColon::before,
 .flipColon::after {
     content: '';
-    width: 4px;
-    height: 4px;
+    width: 5px;
+    height: 5px;
     border-radius: 50%;
-    background: #aaa;
-    box-shadow: inset 0 1px 0 #fff3, 0 1px 1px #0008;
+    background: var(--flip-colon);
+    transition: background-color var(--transition-theme);
 }
 
 .flipAccessibleTime {
@@ -319,12 +362,12 @@
 }
 
 .flipOutgoing {
-    transform-origin: bottom;
+    transform-origin: 50% calc(100% + 1px);
     animation: flipFold var(--fold-duration) cubic-bezier(0.45, 0, 0.85, 0.55) both;
 }
 
 .flipIncoming {
-    transform-origin: top;
+    transform-origin: 50% -1px;
     animation: flipLand var(--land-duration) cubic-bezier(0.16, 0.72, 0.3, 1) var(--fold-duration) both;
 }
 
@@ -333,12 +376,12 @@
 }
 
 @keyframes flipFold {
-    from { transform: rotateX(0deg); }
-    to { transform: rotateX(-90deg); visibility: hidden; }
+    from { transform: rotateX(0deg); filter: brightness(1); }
+    to { transform: rotateX(-90deg); filter: brightness(0.86); visibility: hidden; }
 }
 
 @keyframes flipLand {
-    from { transform: rotateX(90deg); filter: brightness(0.75); }
+    from { transform: rotateX(90deg); filter: brightness(0.84); }
     to { transform: rotateX(0deg); filter: brightness(1); visibility: hidden; }
 }
 
@@ -376,6 +419,7 @@
     line-height: 22px;
     color: var(--color-text-secondary);
     text-align: center;
+    transition: color var(--transition-theme);
 }
 
 .days {
@@ -410,6 +454,7 @@
     letter-spacing: -0.08em;
     line-height: 1;
     pointer-events: none;
+    transition: color var(--transition-theme);
 }
 
 :global([data-theme='dark']) .calendarDate {
@@ -430,6 +475,7 @@
     font-weight: 500;
     font-variant-numeric: tabular-nums;
     color: var(--color-text-primary);
+    transition: color var(--transition-theme), background-color var(--transition-theme), box-shadow var(--transition-theme);
 }
 
 .day.currentDay {
@@ -484,7 +530,7 @@
 
 .dateClockTime,
 .dateClockWeekday,
-.dateClock button.dateClockDay {
+.dateClockDay {
     display: grid;
     place-items: center;
     padding-inline-end: 0.045em;
@@ -498,10 +544,15 @@
     letter-spacing: -0.045em;
     line-height: 1;
     text-box: trim-both cap alphabetic;
+    transition: background-color var(--transition-theme), color var(--transition-theme);
 }
 
 .dateClockWeekday:lang(zh) {
     padding-inline-end: 0;
+    font-size: 38px;
+    font-weight: 600;
+    letter-spacing: 0;
+    white-space: nowrap;
     text-box: none;
 }
 
@@ -510,55 +561,10 @@
     font-size: 72px;
 }
 
-.dateClockWeekday:lang(zh) > span {
-    white-space: nowrap;
-    transform: scaleX(0.75);
-}
-
-.dateClock button.dateClockDay {
+.dateClockDay {
     border-radius: 50%;
     corner-shape: round;
     background: var(--date-clock-accent);
-    color: var(--date-clock-accent-ink);
-}
-
-.dateClockCalendar,
-.dateClockCalendarGrid:not([hidden]) {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    min-height: 0;
-}
-
-.dateClock button.dateClockMonth {
-    align-items: center;
-    align-self: flex-start;
-    gap: 9px;
-    min-height: 30px;
-    padding: 0 9px;
-    border-radius: 8px;
-    background: var(--date-clock-block);
-    color: var(--date-clock-ink);
-}
-
-.dateClockBack {
-    width: 6px;
-    height: 6px;
-    border-bottom: 2px solid currentColor;
-    border-left: 2px solid currentColor;
-    transform: rotate(45deg);
-}
-
-.dateClock button:focus-visible {
-    outline: 2px solid currentColor;
-    outline-offset: -4px;
-}
-
-.dateClock .day.currentDay,
-:global([data-theme='default']) .dateClock .day.currentDay,
-:global([data-theme='dark']) .dateClock .day.currentDay {
-    background: var(--date-clock-accent);
-    box-shadow: none;
     color: var(--date-clock-accent-ink);
 }
 
@@ -583,7 +589,7 @@
     min-height: 0;
 }
 
-/* 窄体数字保留计时器原有的高瘦比例。 */
+/* 略微放宽的窄体数字，兼顾高瘦比例与可读性。 */
 .timerDigits {
     position: relative;
     display: inline-flex;
@@ -593,7 +599,8 @@
     height: 106px;
     line-height: 106px;
     font-size: 106px;
-    font-variation-settings: var(--widget-display-axes);
+    font-stretch: 45%;
+    font-variation-settings: 'wdth' 45, 'opsz' 96;
     font-weight: 480;
     letter-spacing: -0.015em;
     font-variant-numeric: tabular-nums;
@@ -805,7 +812,7 @@
     font-size: 15px;
     font-weight: 600;
     letter-spacing: 0.01em;
-    transition: background var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast);
+    transition: background-color var(--transition-theme), color var(--transition-theme), opacity var(--transition-fast);
 }
 
 .surface .timerActionPressed {
@@ -843,16 +850,15 @@
 .timerActionBlobs {
     position: absolute;
     z-index: 0;
-    inset: 0;
-    width: 100%;
-    height: 100%;
+    inset: -14px -16px;
+    width: calc(100% + 32px);
+    height: calc(100% + 28px);
     overflow: visible;
     pointer-events: none;
 }
 
 .timerActionBlob {
-    transition: transform 420ms cubic-bezier(0.32, 0.72, 0, 1);
-    will-change: transform;
+    transition: transform 480ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .timerActionBlobSlide {
@@ -864,7 +870,7 @@
 }
 
 .timerActionFill {
-    transition: opacity 260ms cubic-bezier(0.32, 0.72, 0, 1);
+    transition: opacity 280ms cubic-bezier(0.32, 0.72, 0, 1), fill var(--transition-theme);
 }
 
 .timerActionFillMain {
@@ -872,22 +878,25 @@
     opacity: 1;
 }
 
-.timerActionFillStop {
-    fill: var(--timer-stop-bg);
+.timerActionFillSplit {
     opacity: 0;
 }
 
-.timerActionFillResume {
-    fill: var(--color-bg-secondary);
-    opacity: 0;
+.timerActionStopColor {
+    stop-color: var(--timer-stop-bg);
+    transition: stop-color var(--transition-theme);
+}
+
+.timerActionResumeColor {
+    stop-color: var(--color-bg-secondary);
+    transition: stop-color var(--transition-theme);
 }
 
 .timerActionGroupSplit .timerActionFillMain {
     opacity: 0;
 }
 
-.timerActionGroupSplit .timerActionFillStop,
-.timerActionGroupSplit .timerActionFillResume {
+.timerActionGroupSplit .timerActionFillSplit {
     opacity: 1;
 }
 
@@ -986,6 +995,10 @@
     height: 40px;
     border-radius: 12px;
     color: var(--color-text-secondary);
+    transition: transform var(--transition-instant),
+        opacity var(--transition-fast),
+        background-color var(--transition-theme),
+        color var(--transition-theme);
 }
 
 .pickerArrow:disabled { opacity: var(--opacity-subtle); }
@@ -1089,13 +1102,162 @@
      3. 目标日期（最低强调）
    ============================================================================ */
 
+.surface.countdown {
+    --countdown-card-bg: var(--gray-100);
+    --countdown-card-hover: #ffffff;
+    --countdown-pill-bg: rgba(101, 98, 197, 0.12);
+    --countdown-pill-ink: var(--widget-accent);
+    --countdown-pill-past-bg: rgba(110, 110, 115, 0.14);
+    padding: 14px;
+}
+
+:global([data-theme='default']) .surface.countdown {
+    --countdown-card-bg: rgba(255, 255, 255, 0.44);
+    --countdown-card-hover: rgba(255, 255, 255, 0.62);
+    --countdown-pill-bg: rgba(53, 42, 115, 0.12);
+    --countdown-pill-past-bg: rgba(28, 28, 30, 0.09);
+}
+
+:global([data-theme='dark']) .surface.countdown {
+    --countdown-card-bg: var(--gray-700);
+    --countdown-card-hover: #444448;
+    --countdown-pill-bg: rgba(182, 175, 255, 0.16);
+    --countdown-pill-past-bg: rgba(255, 255, 255, 0.10);
+}
+
 .countdownBody {
     display: flex;
     flex: 1;
     flex-direction: column;
-    align-items: flex-start;             /* 整体左对齐 */
-    justify-content: center;             /* 垂直方向居中，减少上下空白 */
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    min-width: 0;
     min-height: 0;
+}
+
+.surface button.countdownMeta {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+    flex: none;
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 100%;
+    padding: 4px 12px 2px;
+    border-radius: 10px;
+    text-align: left;
+    cursor: pointer;
+    transition: transform var(--transition-instant), opacity var(--transition-fast);
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .surface button.countdownMeta:hover .countdownSentence {
+        color: var(--widget-accent);
+    }
+}
+
+.surface button.countdownMeta:active {
+    transform: scale(0.98);
+}
+
+.surface button.countdownMeta:focus-visible {
+    outline: 2px solid var(--widget-accent);
+    outline-offset: -2px;
+}
+
+.countdownSentence {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    color: var(--color-text-primary);
+    font-family: var(--widget-text-font);
+    font-size: 17px;
+    font-weight: 600;
+    line-height: 1.25;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    transition: color var(--transition-theme);
+}
+
+.countdownPrefix {
+    color: var(--color-text-secondary);
+    font-weight: 500;
+}
+
+.countdownTargetDate {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    white-space: nowrap;
+    color: var(--color-text-secondary);
+    font-size: 17px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.01em;
+    line-height: 1.25;
+    font-family: var(--widget-text-font);
+    transition: color var(--transition-theme);
+}
+
+.countdownStage {
+    display: flex;
+    flex: 0 1 60%;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    padding: 12px;
+    border-radius: 16px;
+    background: var(--countdown-card-bg);
+    transition: background-color var(--transition-theme);
+}
+
+.countdownBadge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 999px;
+    background: var(--countdown-pill-bg);
+    color: var(--countdown-pill-ink);
+    font-family: var(--widget-text-font);
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    line-height: 1;
+    white-space: nowrap;
+    transition: background-color var(--transition-theme), color var(--transition-theme);
+}
+
+.countdownBadgeDot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+    flex: none;
+}
+
+.countdownBadgePast {
+    background: var(--countdown-pill-past-bg);
+    color: var(--color-text-secondary);
+}
+
+.countdownBadgeToday {
+    background: var(--widget-accent);
+    color: var(--white);
+}
+
+:global([data-theme='dark']) .countdownBadgeToday {
+    color: #201e30;
 }
 
 .countdownCountRow {
@@ -1104,89 +1266,90 @@
     align-items: baseline;
     justify-content: flex-start;
     gap: 6px;
-    margin: 0 0 6px;
+    width: 100%;
+    max-width: 100%;
+    margin: 0;
     padding: 0;
+    white-space: nowrap;
     color: var(--color-text-primary);
+    transition: color var(--transition-theme);
 }
 
 .countdownCount {
-    font-size: 100px;
-    font-variation-settings: var(--widget-display-axes);
-    font-weight: 480;
-    line-height: 0.92;
-    letter-spacing: -0.04em;
-    font-variant-numeric: tabular-nums;
-    font-feature-settings: 'tnum' 1, 'lnum' 1;
+    font-size: 56px;
+    font-stretch: 151%;
+    font-variation-settings: 'wdth' 151, 'opsz' 96;
+    font-weight: 500;
+    line-height: 0.9;
+    letter-spacing: -0.06em;
+    font-variant-numeric: proportional-nums;
+    font-feature-settings: 'lnum' 1;
     font-synthesis: none;
 }
 
 .countdownUnit {
-    padding-bottom: 4px;
-    font-size: 28px;
+    font-size: 17px;
     font-weight: 500;
     line-height: 1;
-}
-
-.surface button.countdownSentence,
-.countdownSentence {
-    display: block;
-    width: 100%;
-    max-width: 100%;
-    overflow: hidden;
-    color: var(--color-text-primary);
-    font-family: var(--widget-text-font);
-    font-size: 28px;
-    font-weight: 500;
-    line-height: 1.25;
-    text-align: left;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    cursor: pointer;
-    border-radius: 4px;
-    transition: opacity var(--transition-fast), color var(--transition-fast);
-}
-
-.surface button.countdownSentence:hover {
-    color: var(--widget-accent);
-    opacity: 0.85;
-}
-
-.surface button.countdownSentence:active {
-    transform: scale(0.98);
-}
-
-.countdownTargetDate {
-    margin-top: 4px;
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
     color: var(--color-text-secondary);
-    /* 给最长的年月日组合留出显示空间。 */
-    font-size: 26px;
-    font-weight: 500;
-    font-variation-settings: 'wdth' 94;
-    letter-spacing: -0.01em;
-    line-height: 1.25;
-    font-family: var(--widget-text-font);
+    transition: color var(--transition-theme);
+}
+
+.countdownTodayText {
+    font-size: 32px;
+    font-weight: 600;
+    line-height: 1.05;
+    letter-spacing: -0.03em;
+    color: var(--widget-accent);
+    transition: color var(--transition-theme);
 }
 
 .countdownEmpty {
+    display: flex;
     flex: 1;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+}
+
+.surface button.countdownEmptyButton {
+    display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 8px;
+    gap: 10px;
+    padding: 8px 14px;
+    border-radius: 16px;
     color: var(--color-text-secondary);
-    font-size: 15px;
+    font-size: 14px;
     font-weight: 500;
+    transition: transform var(--transition-instant), color var(--transition-theme);
 }
 
 .countdownEmptyPlus {
-    font-size: 48px;
-    font-variation-settings: var(--widget-display-axes);
-    font-weight: 400;
-    line-height: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    corner-shape: round;
+    background: var(--countdown-card-bg);
+    color: var(--widget-accent);
+    transition: background-color var(--transition-theme), color var(--transition-theme);
+}
+
+.countdownEmptyPlusIcon {
+    display: block;
+    width: 22px;
+    height: 22px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .surface button.countdownEmptyButton:hover .countdownEmptyPlus {
+        background: var(--countdown-card-hover);
+    }
 }
 
 /* ============================================================================
@@ -1287,6 +1450,168 @@
 @keyframes reveal {
     from { opacity: 0; transform: translateY(5px); }
     to { opacity: 1; transform: translateY(0); }
+}
+
+/* ============================================================================
+   硬币小组件（纯扁平 MG 色阶层次 · 真 3D 俯视翻转）
+   - 无描边、无渐变、无拟物阴影，仅用纯平色阶的外圈/内盘形成干净的 MG 凹凸层次
+   - 配色完全对齐 light / dark / default（毛玻璃）三套小组件色系
+   ============================================================================ */
+
+.surface.coin {
+    --coin-heads-rim: #2a2a2e;
+    --coin-heads-well: var(--gray-900);
+    --coin-heads-ink: var(--white);
+
+    --coin-tails-rim: var(--white);
+    --coin-tails-well: #ededf2;
+    --coin-tails-ink: var(--gray-900);
+
+    --coin-edge: var(--gray-500);
+    padding: 0;
+    background: transparent;
+}
+
+:global([data-theme='default']) .surface.coin {
+    --coin-heads-rim: rgb(42 42 46 / 88%);
+    --coin-heads-well: rgb(22 22 24 / 90%);
+    --coin-heads-ink: var(--white);
+
+    --coin-tails-rim: var(--white-alpha-85);
+    --coin-tails-well: rgb(232 232 238 / 82%);
+    --coin-tails-ink: var(--gray-900);
+
+    --coin-edge: rgb(110 110 115 / 78%);
+}
+
+:global([data-theme='dark']) .surface.coin {
+    --coin-heads-rim: var(--gray-100);
+    --coin-heads-well: #e6e6ec;
+    --coin-heads-ink: var(--gray-900);
+
+    --coin-tails-rim: #46464a;
+    --coin-tails-well: var(--gray-700);
+    --coin-tails-ink: var(--gray-100);
+
+    --coin-edge: var(--gray-400);
+}
+
+.coinStage {
+    position: relative;
+    display: grid;
+    place-items: center;
+    flex: 1;
+    width: 100%;
+    height: 100%;
+    perspective: 720px;
+}
+
+.surface button.coinButton {
+    position: relative;
+    z-index: 2;
+    align-items: center;
+    justify-content: center;
+    width: 152px;
+    height: 152px;
+    border-radius: 50%;
+    corner-shape: round;
+    background: transparent;
+    cursor: pointer;
+    transform-style: preserve-3d;
+    transition: transform 140ms var(--ease-out);
+}
+
+.surface button.coinButton:active {
+    transform: none;
+}
+
+.surface button.coinButton:focus-visible {
+    outline: 2px solid var(--color-text-primary);
+    outline-offset: 6px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .surface button.coinButton:hover:not(:disabled) {
+        transform: scale(1.03);
+    }
+}
+
+.coinMover {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 146px;
+    height: 146px;
+    transform-style: preserve-3d;
+    will-change: transform;
+}
+
+.coinBody {
+    position: relative;
+    width: 146px;
+    height: 146px;
+    transform-style: preserve-3d;
+    will-change: transform;
+}
+
+.coinEdgeSlice {
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    corner-shape: round;
+    background: var(--coin-edge);
+    pointer-events: none;
+    transition: background-color var(--transition-theme);
+}
+
+.coinFace {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    corner-shape: round;
+    overflow: hidden;
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+    transition: background-color var(--transition-theme);
+}
+
+.coinHeads {
+    background: var(--coin-heads-rim);
+    transform: translateZ(4px);
+}
+
+.coinTails {
+    background: var(--coin-tails-rim);
+    transform: rotateX(180deg) translateZ(4px);
+}
+
+.coinWell {
+    display: grid;
+    place-items: center;
+    width: 114px;
+    height: 114px;
+    border-radius: 50%;
+    corner-shape: round;
+    transition: background-color var(--transition-theme), color var(--transition-theme);
+}
+
+.coinWellHeads {
+    background: var(--coin-heads-well);
+    color: var(--coin-heads-ink);
+}
+
+.coinWellTails {
+    background: var(--coin-tails-well);
+    color: var(--coin-tails-ink);
+}
+
+.coinEmblem {
+    width: 86px;
+    height: 86px;
+    display: block;
+    pointer-events: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -35,3 +35,18 @@ video.layer {
 /* For div tags (gradients/solid colors) */
 /* background-size, background-position, and background-repeat are set via inline styles
    to properly handle multi-layer backgrounds (e.g., texture + solid color) */
+
+.waveCanvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 9999;
+    pointer-events: none;
+    display: block;
+}
+
+.waveCanvasHidden {
+    visibility: hidden;
+    opacity: 0;
+}

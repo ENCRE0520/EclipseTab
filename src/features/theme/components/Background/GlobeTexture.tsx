@@ -233,6 +233,7 @@ export const GlobeTexture: React.FC<GlobeTextureProps> = ({ color, className, st
             }
 
             ctx.globalAlpha = 1;
+            canvas.dataset.globeColor = color;
         };
 
         const restoreBodyDragStyle = () => {
@@ -409,6 +410,7 @@ export const GlobeTexture: React.FC<GlobeTextureProps> = ({ color, className, st
             ref={canvasRef}
             className={className}
             style={style}
+            data-bg-layer="globe"
             aria-hidden="true"
         />
     );

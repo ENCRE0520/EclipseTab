@@ -59,17 +59,12 @@
     transition: none;
 }
 
-.productivityWidgetContainer [data-widget-frame] {
-    filter: drop-shadow(var(--shadow-sticker-rest));
-    transition: filter var(--transition-smooth);
+.productivityWidgetContainer.dragging [data-widget-frame]::before {
+    box-shadow: var(--shadow-sticker-drag);
 }
 
-.productivityWidgetContainer.dragging [data-widget-frame] {
-    filter: drop-shadow(var(--shadow-sticker-drag));
-}
-
-.productivityWidgetContainer.creativeHover:hover [data-widget-frame] {
-    filter: drop-shadow(var(--shadow-sticker-hover));
+.productivityWidgetContainer.creativeHover:hover [data-widget-frame]::before {
+    box-shadow: var(--shadow-sticker-hover);
 }
 
 .widgetContainer.dragging {
@@ -92,23 +87,18 @@
 }
 
 /* An ancestor filter creates a backdrop root and prevents the glass clock from
-   sampling the wallpaper. Analog widgets carry their own shape-aware shadow. */
+   sampling the wallpaper. Analog and digital widgets carry box-shadow on ::before. */
 .widgetContainer.analogWidgetContainer {
     filter: none;
     transition: none;
 }
 
-.analogWidgetContainer .analogClockWidget {
-    filter: drop-shadow(var(--shadow-sticker-rest));
-    transition: filter var(--transition-smooth);
+.analogWidgetContainer.dragging .analogClockWidget::before {
+    box-shadow: var(--shadow-sticker-drag);
 }
 
-.analogWidgetContainer.dragging .analogClockWidget {
-    filter: drop-shadow(var(--shadow-sticker-drag));
-}
-
-.analogWidgetContainer.creativeHover:hover .analogClockWidget {
-    filter: drop-shadow(var(--shadow-sticker-hover));
+.analogWidgetContainer.creativeHover:hover .analogClockWidget::before {
+    box-shadow: var(--shadow-sticker-hover);
 }
 
 .widgetContainer.digitalWidgetContainer {
@@ -116,17 +106,12 @@
     transition: none;
 }
 
-.digitalWidgetContainer .clockWidget {
-    filter: drop-shadow(var(--shadow-sticker-rest));
-    transition: filter var(--transition-smooth);
+.digitalWidgetContainer.dragging .clockWidget::before {
+    box-shadow: var(--shadow-sticker-drag);
 }
 
-.digitalWidgetContainer.dragging .clockWidget {
-    filter: drop-shadow(var(--shadow-sticker-drag));
-}
-
-.digitalWidgetContainer.creativeHover:hover .clockWidget {
-    filter: drop-shadow(var(--shadow-sticker-hover));
+.digitalWidgetContainer.creativeHover:hover .clockWidget::before {
+    box-shadow: var(--shadow-sticker-hover);
 }
 
 .clockWidget {
@@ -145,8 +130,6 @@
     corner-shape: var(--widget-corner-shape);
     background: transparent;
     isolation: isolate;
-    filter: drop-shadow(var(--shadow-sticker-rest));
-    transition: filter var(--transition-smooth);
     pointer-events: none;
     user-select: none;
     -webkit-user-select: none;
@@ -171,12 +154,17 @@
     corner-shape: var(--widget-corner-shape);
     background: var(--clock-face-surface);
     border: var(--sticker-outline-width) solid var(--color-widget-border, var(--color-sticker-stroke));
+    box-shadow: var(--shadow-sticker-rest);
+    transition: background-color var(--transition-theme), border-color var(--transition-theme), box-shadow var(--transition-smooth);
     pointer-events: none;
 }
 
 [data-theme='default'] .clockWidget {
     --clock-face-surface: var(--color-glass-surface);
     --clock-time-color: var(--color-glass-text);
+}
+
+[data-theme='default'] .clockWidget::before {
     backdrop-filter: blur(var(--backdrop-blur-medium));
     -webkit-backdrop-filter: blur(var(--backdrop-blur-medium));
 }
@@ -211,6 +199,7 @@
     white-space: nowrap;
     transform: scaleX(var(--clock-horizontal-scale));
     transform-origin: center;
+    transition: color var(--transition-theme);
 }
 
 /* ===== 代码绘制刻度的模拟时钟小组件 ===== */
@@ -231,8 +220,6 @@
     corner-shape: round;
     background: transparent;
     isolation: isolate;
-    filter: drop-shadow(var(--shadow-sticker-rest));
-    transition: filter var(--transition-smooth);
     pointer-events: none;
     user-select: none;
     -webkit-user-select: none;
@@ -252,6 +239,8 @@
     corner-shape: round;
     background: var(--analog-face-surface);
     border: var(--sticker-outline-width) solid var(--color-widget-border, var(--color-sticker-stroke));
+    box-shadow: var(--shadow-sticker-rest);
+    transition: background-color var(--transition-theme), border-color var(--transition-theme), box-shadow var(--transition-smooth);
     pointer-events: none;
 }
 
@@ -275,6 +264,9 @@
     --analog-tick-minor: var(--color-glass-muted);
     --analog-tick-major: var(--color-glass-text);
     --analog-hand-color: var(--color-glass-text);
+}
+
+[data-theme='default'] .analogClockWidget::before {
     backdrop-filter: blur(var(--backdrop-blur-medium));
     -webkit-backdrop-filter: blur(var(--backdrop-blur-medium));
 }
@@ -305,10 +297,12 @@
 
 .analogClockTick {
     fill: var(--analog-tick-minor);
+    transition: fill var(--transition-theme);
 }
 
 .analogClockMajorTick {
     fill: var(--analog-tick-major);
+    transition: fill var(--transition-theme);
 }
 
 .analogClockHands {
@@ -345,6 +339,7 @@
     border: var(--analog-hand-stroke-width) solid var(--hand-color);
     border-radius: 999px;
     background: transparent;
+    transition: border-color var(--transition-theme);
 }
 
 .analogClockHourHand::after {
@@ -356,6 +351,7 @@
     height: var(--analog-hand-stroke-width);
     border-radius: 0;
     background: var(--hand-color);
+    transition: background-color var(--transition-theme);
 }
 
 .analogClockMinuteHand {
@@ -373,6 +369,7 @@
     border: var(--analog-hand-stroke-width) solid var(--hand-color);
     border-radius: 999px;
     background: transparent;
+    transition: border-color var(--transition-theme);
 }
 
 .analogClockMinuteHand::after {
@@ -384,6 +381,7 @@
     height: var(--analog-hand-connector-length);
     border-radius: 0;
     background: var(--hand-color);
+    transition: background-color var(--transition-theme);
 }
 
 .analogClockSecondHand {
@@ -413,6 +411,7 @@
     border-radius: 50%;
     background: var(--analog-face-surface);
     transform: translate(-50%, -50%);
+    transition: background-color var(--transition-theme);
 }
 
 /* 文字贴纸外层容器 - 用于阴影动画 */
@@ -448,8 +447,8 @@
     outline-offset: 0;
     /* 默认投影 - 较浅 */
     filter: drop-shadow(var(--shadow-sticker-rest));
-    /* 阴影平滑过渡 */
-    transition: filter var(--transition-smooth), outline-color var(--transition-smooth);
+    /* 阴影与描边颜色平滑过渡 */
+    transition: filter var(--transition-smooth), outline-color var(--transition-theme);
 }
 
 /* 如果是纯 SVG 贴纸，inner `img` 仅负责外轮廓白边描边滤波器 */
@@ -565,6 +564,7 @@
     border-radius: 14px;
     background: var(--white);
     border: 1px solid color-mix(in srgb, var(--color-border) 76%, transparent);
+    transition: background-color var(--transition-theme), border-color var(--transition-theme);
     cursor: grab;
     user-select: none;
     -webkit-user-select: none;
@@ -608,6 +608,7 @@
     display: -webkit-box;
     -webkit-box-orient: vertical;
     text-rendering: auto;
+    transition: color var(--transition-theme);
 }
 
 .linkCardTitle {
@@ -2271,7 +2272,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    transition: background var(--transition-fast), border-color var(--transition-fast);
+    transition: background-color var(--transition-theme), border-color var(--transition-theme);
     box-shadow: var(--shadow-sticker-rest);
     pointer-events: auto;
     margin: 0;

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 
 import { useWallpaperStorage } from '@/features/theme/hooks/useWallpaperStorage';
+import { recordThemeTransitionOrigin } from '@/features/theme/utils/distortionWave';
 import { WallpaperItem } from '@/shared/utils/db';
 import styles from './WallpaperGallery.module.css';
 import wallpaperIcon from '@/assets/icons/wallpaper.svg';
@@ -24,6 +25,7 @@ export const WallpaperGallery: React.FC<WallpaperGalleryProps> = React.memo(({
     const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
     const [isUploading, setIsUploading] = useState(false);
     const fileInputRef = React.useRef<HTMLInputElement>(null);
+    const uploadBtnRef = React.useRef<HTMLButtonElement>(null);
 
     const loadWallpapers = async () => {
         const wallpapers = await getRecentWallpapers();
@@ -47,6 +49,7 @@ export const WallpaperGallery: React.FC<WallpaperGalleryProps> = React.memo(({
 
         setIsUploading(true);
         try {
+            recordThemeTransitionOrigin(uploadBtnRef.current);
             await onWallpaperUpload(file);
             await loadWallpapers();
         } catch (error) {
@@ -59,16 +62,18 @@ export const WallpaperGallery: React.FC<WallpaperGalleryProps> = React.memo(({
         }
     };
 
-    const handleWallpaperSelect = async (id: string) => {
+    const handleWallpaperSelect = async (id: string, event: React.MouseEvent<HTMLElement>) => {
         if (id === wallpaperId) return;
+        recordThemeTransitionOrigin(event.currentTarget, event);
         await onWallpaperIdChange(id);
     };
 
-    const handleDelete = async (e: React.MouseEvent, id: string) => {
+    const handleDelete = async (e: React.MouseEvent<HTMLElement>, id: string) => {
         e.stopPropagation();
         try {
             await deleteWallpaper(id);
             if (id === wallpaperId) {
+                recordThemeTransitionOrigin(e.currentTarget, e);
                 onWallpaperClear();
             }
             await loadWallpapers();
@@ -87,6 +92,7 @@ export const WallpaperGallery: React.FC<WallpaperGalleryProps> = React.memo(({
                 hidden
             />
             <button
+                ref={uploadBtnRef}
                 type="button"
                 className={`${styles.uploadBtn} ${isUploading ? styles.uploading : ''}`}
                 onClick={() => fileInputRef.current?.click()}
@@ -101,7 +107,7 @@ export const WallpaperGallery: React.FC<WallpaperGalleryProps> = React.memo(({
                 <div
                     key={wp.id}
                     className={`${styles.thumbnail} ${wp.id === wallpaperId ? styles.active : ''}`}
-                    onClick={() => handleWallpaperSelect(wp.id)}
+                    onClick={(e) => handleWallpaperSelect(wp.id, e)}
                     title={new Date(wp.createdAt).toLocaleDateString()}
                 >
                     {thumbnails[wp.id] && (

@@ -183,13 +183,16 @@ export const AnalogClockWidget: React.FC<AnalogClockWidgetProps> = ({
         return { index, isMajor, path: getTickPath(index, dimensions, shape, cornerRadius) };
     }), [shape, cornerRadius]);
 
+    const size = Math.round(ANALOG_CLOCK_WIDGET_SIZE * scale);
+    const renderedScale = size / ANALOG_CLOCK_WIDGET_SIZE;
+
     return (
         <div
             className={`${styles.analogClockWidget} ${shape === 'roundedSquare' ? styles.analogClockRoundedSquare : ''}`}
             style={{
-                width: ANALOG_CLOCK_WIDGET_SIZE * scale,
-                height: ANALOG_CLOCK_WIDGET_SIZE * scale,
-                '--analog-scale': scale,
+                width: size,
+                height: size,
+                '--analog-scale': renderedScale,
                 '--widget-corner-radius': `${cornerRadius}px`,
             } as React.CSSProperties}
             role="timer"

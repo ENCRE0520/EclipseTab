@@ -295,8 +295,8 @@ const StickerItemComponent: React.FC<StickerItemProps> = ({
                 positionRafId = requestAnimationFrame(() => {
                     positionRafId = null;
                     if (pendingPosition && elementRef.current) {
-                        elementRef.current.style.left = `${pendingPosition.x * viewportScale}px`;
-                        elementRef.current.style.top = `${pendingPosition.y * viewportScale}px`;
+                        elementRef.current.style.left = `${Math.round(pendingPosition.x * viewportScale)}px`;
+                        elementRef.current.style.top = `${Math.round(pendingPosition.y * viewportScale)}px`;
                     }
                 });
             }
@@ -516,8 +516,8 @@ const StickerItemComponent: React.FC<StickerItemProps> = ({
                 // （例如，拖走后又弹回同一位置）
                 if (elementRef.current) {
                     elementRef.current.classList.add(styles.bounceBack);
-                    elementRef.current.style.left = `${finalX * viewportScale}px`;
-                    elementRef.current.style.top = `${finalY * viewportScale}px`;
+                    elementRef.current.style.left = `${Math.round(finalX * viewportScale)}px`;
+                    elementRef.current.style.top = `${Math.round(finalY * viewportScale)}px`;
                 }
 
                 setIsBouncing(true);
@@ -691,8 +691,8 @@ const StickerItemComponent: React.FC<StickerItemProps> = ({
                 ref={elementRef}
                 className={classNames}
                 style={{
-                    left: sticker.x * viewportScale,
-                    top: sticker.y * viewportScale,
+                    left: Math.round(sticker.x * viewportScale),
+                    top: Math.round(sticker.y * viewportScale),
                     // 拖拽期间提升 z-index 以保持在 UI 元素之上
                     zIndex: isDragging ? 'var(--z-modal)' : (sticker.zIndex || 'var(--z-canvas)'),
                 }}
@@ -777,7 +777,7 @@ const StickerItemComponent: React.FC<StickerItemProps> = ({
                             </div>
                         )}
                     </div>
-                ) : sticker.type === 'widget' && ['dateClock', 'flipClock', 'shakeClock', 'calendar', 'focus', 'countdown'].includes(sticker.widgetType || '') ? (
+                ) : sticker.type === 'widget' && ['dateClock', 'flipClock', 'shakeClock', 'posterClock', 'calendar', 'focus', 'countdown', 'coin'].includes(sticker.widgetType || '') ? (
                     <div className={[styles.widgetContainer, styles.productivityWidgetContainer, isDragging && styles.dragging, isCreativeMode && styles.creativeHover].filter(Boolean).join(' ')}>
                         <ProductivityWidget sticker={sticker} scale={displayScale} shakeClockRef={shakeClockRef} />
                         <ResizeHandle onMouseDown={handleResizeStart} />
@@ -864,6 +864,7 @@ const arePropsEqual = (prev: StickerItemProps, next: StickerItemProps) => {
         prev.sticker.widgetType === next.sticker.widgetType &&
         prev.sticker.focus === next.sticker.focus &&
         prev.sticker.countdown === next.sticker.countdown &&
+        prev.sticker.coin === next.sticker.coin &&
         prev.sticker.isPinned === next.sticker.isPinned &&
         prev.sticker.hasCheckbox === next.sticker.hasCheckbox &&
         prev.sticker.isChecked === next.sticker.isChecked &&

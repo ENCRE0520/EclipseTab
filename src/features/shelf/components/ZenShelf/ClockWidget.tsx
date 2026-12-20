@@ -65,13 +65,16 @@ export const ClockWidget: React.FC<{ scale?: number; cornerRadius?: number; prev
         };
     }, [fitClockTime]);
 
+    const size = Math.round(CLOCK_WIDGET_SIZE * scale);
+    const renderedScale = size / CLOCK_WIDGET_SIZE;
+
     return (
         <div
             className={styles.clockWidget}
             style={{
-                width: CLOCK_WIDGET_SIZE * scale,
-                height: CLOCK_WIDGET_SIZE * scale,
-                '--clock-scale': scale,
+                width: size,
+                height: size,
+                '--clock-scale': renderedScale,
                 '--clock-horizontal-scale': horizontalScale,
                 '--widget-corner-radius': `${cornerRadius}px`,
             } as React.CSSProperties}

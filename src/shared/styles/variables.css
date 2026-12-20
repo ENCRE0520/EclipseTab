@@ -222,6 +222,7 @@
   --duration-fast: 150ms;
   --duration-medium: 200ms;
   --duration-normal: 300ms;
+  --duration-theme: 360ms;
   --duration-slow: 500ms;
   --duration-layout: 400ms;
   --duration-return: 280ms;
@@ -253,6 +254,7 @@
   --transition-bounce: var(--duration-medium) var(--ease-bounce);
   --transition-layout: var(--duration-layout) var(--ease-spring);
   --transition-return: var(--duration-return) var(--ease-spring);
+  --transition-theme: var(--duration-theme) var(--ease-smooth);
   --transition-background: background-color var(--duration-normal) var(--ease-in-out), background-image var(--duration-normal) var(--ease-in-out);
 
   /* ===== 特殊动画效果变量 ===== */
@@ -267,6 +269,12 @@
   --scale-hover: 1.05;
   --scale-active: 0.95;
   --translate-hover: -4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-theme: 0ms;
+  }
 }
 
 /* macOS 由浏览器调用系统 SF Pro，汉字随系统字体回退。 */

@@ -19,12 +19,16 @@ interface Translations {
         addFlipClockWidget: string;
         shakeClockWidget: string;
         addShakeClockWidget: string;
+        posterClockWidget: string;
+        addPosterClockWidget: string;
         calendarWidget: string;
         addCalendarWidget: string;
         focusWidget: string;
         addFocusWidget: string;
         countdownWidget: string;
         addCountdownWidget: string;
+        coinWidget: string;
+        addCoinWidget: string;
         clockWidget: string;
         addClockWidget: string;
         analogClockWidget: string;
@@ -212,12 +216,16 @@ const translations: Record<Language, Translations> = {
             addFlipClockWidget: 'Add flip clock',
             shakeClockWidget: 'Shake clock',
             addShakeClockWidget: 'Add shake clock',
+            posterClockWidget: 'Poster clock',
+            addPosterClockWidget: 'Add poster clock',
             calendarWidget: 'Calendar',
             addCalendarWidget: 'Add calendar',
             focusWidget: 'Focus timer',
             addFocusWidget: 'Add focus timer',
             countdownWidget: 'Countdown',
             addCountdownWidget: 'Add countdown',
+            coinWidget: 'Coin flip',
+            addCoinWidget: 'Add coin flip',
             clockWidget: 'Digital clock',
             addClockWidget: 'Add live clock',
             analogClockWidget: 'Round clock',
@@ -403,12 +411,16 @@ const translations: Record<Language, Translations> = {
             addFlipClockWidget: '添加翻页时钟',
             shakeClockWidget: '摇摇时钟',
             addShakeClockWidget: '添加摇摇时钟',
+            posterClockWidget: '海报时钟',
+            addPosterClockWidget: '添加海报时钟',
             calendarWidget: '日历',
             addCalendarWidget: '添加日期与日历',
             focusWidget: '专注计时',
             addFocusWidget: '添加专注计时器',
             countdownWidget: '倒数日',
             addCountdownWidget: '添加倒数日',
+            coinWidget: '硬币',
+            addCoinWidget: '添加硬币',
             clockWidget: '数字时钟',
             addClockWidget: '添加实时时间',
             analogClockWidget: '圆形时钟',

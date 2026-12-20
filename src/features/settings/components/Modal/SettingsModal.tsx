@@ -10,14 +10,17 @@ import { CalendarWidget } from '@/features/shelf/components/ZenShelf/widgets/Cal
 import { DateClockWidget } from '@/features/shelf/components/ZenShelf/widgets/DateClockWidget';
 import { FlipClockWidget } from '@/features/shelf/components/ZenShelf/widgets/FlipClockWidget';
 import { ShakeClockWidget } from '@/features/shelf/components/ZenShelf/widgets/ShakeClockWidget';
+import { PosterClockWidget } from '@/features/shelf/components/ZenShelf/widgets/PosterClockWidget';
 import { FocusWidget } from '@/features/shelf/components/ZenShelf/widgets/FocusWidget';
 import { CountdownWidget } from '@/features/shelf/components/ZenShelf/widgets/CountdownWidget';
+import { CoinWidget } from '@/features/shelf/components/ZenShelf/widgets/CoinWidget';
 import { GRADIENT_PRESETS, SKY_TIME_MODE_LABELS, getNextSkyTimeMode, getSkyGradientForMode } from '@/features/theme/constants/gradients';
+import { recordThemeTransitionOrigin } from '@/features/theme/utils/distortionWave';
 import { scaleFadeIn, scaleFadeOut } from '@/shared/utils/animations';
 import { Tooltip } from '@/shared/components/Tooltip/Tooltip';
 import styles from './SettingsModal.module.css';
 import { TEXTURE_PATTERNS } from '@/features/theme/constants/textures';
-import defaultIcon from '@/assets/icons/star3.svg';
+import defaultIcon from '@/assets/icons/intersect-square.svg';
 import lightIcon from '@/assets/icons/sun.svg';
 import darkIcon from '@/assets/icons/moon.svg';
 import autoIcon from '@/assets/icons/monitor.svg';
@@ -276,7 +279,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
         }
     }, [isOpen, isVisible]);
 
-    const handleThemeSelect = useCallback((selectedTheme: Theme) => {
+    const handleThemeSelect = useCallback((selectedTheme: Theme, event?: React.MouseEvent<HTMLElement>) => {
+        recordThemeTransitionOrigin(event?.currentTarget, event);
         setTheme(selectedTheme);
         // 不再需要在 handleThemeSelect 中重置 gradientId，因为它现在是独立的
         if (followSystem) {
@@ -284,11 +288,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
         }
     }, [setTheme, followSystem, setFollowSystem]);
 
-    const handleToggleFollowSystem = useCallback(() => {
+    const handleToggleFollowSystem = useCallback((event?: React.MouseEvent<HTMLElement>) => {
+        recordThemeTransitionOrigin(event?.currentTarget, event);
         setFollowSystem(!followSystem);
     }, [followSystem, setFollowSystem]);
 
-    const handleGradientSelect = useCallback((id: string) => {
+    const handleGradientSelect = useCallback((id: string, event?: React.MouseEvent<HTMLElement>) => {
+        recordThemeTransitionOrigin(event?.currentTarget, event);
         const wasWallpaperActive = Boolean(wallpaper);
         // 如果有壁纸，只需清除它
         if (wasWallpaperActive) {
@@ -320,7 +326,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
         }
     }, [wallpaper, setWallpaper, gradientId, setGradientId, setSolidId, isDefaultTheme, activeColorId, skyTimeMode, setSkyTimeMode]);
 
-    const handleTextureSelect = useCallback((selectedTexture: Texture) => {
+    const handleTextureSelect = useCallback((selectedTexture: Texture, event?: React.MouseEvent<HTMLElement>) => {
+        recordThemeTransitionOrigin(event?.currentTarget, event);
         setTexture(selectedTexture);
     }, [setTexture]);
 
@@ -429,7 +436,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
         };
     }, []);
 
-    const handleAddProductivityWidget = (widgetType: 'dateClock' | 'flipClock' | 'shakeClock' | 'calendar' | 'focus' | 'countdown') => {
+    const handleAddProductivityWidget = (widgetType: 'dateClock' | 'flipClock' | 'shakeClock' | 'posterClock' | 'calendar' | 'focus' | 'countdown' | 'coin') => {
         const { x, y } = getCenteredWidgetPosition(WIDGET_SIZE);
         addSticker({ type: 'widget', widgetType, content: widgetType, x, y, scale: 1 });
         handleClose();
@@ -618,19 +625,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                                         <div className={styles.iconContainer}>
                                             <div className={styles.themeGroupContainer}>
                                                 <div className={styles.highlightBackground} style={highlightStyle} aria-hidden="true" />
-                                                <button className={styles.themeGroupOption} onClick={handleToggleFollowSystem} title={t.settings.followSystem} aria-pressed={followSystem}>
+                                                <button className={styles.themeGroupOption} onClick={(e) => handleToggleFollowSystem(e)} title={t.settings.followSystem} aria-pressed={followSystem}>
                                                     <img src={autoIcon} alt={t.settings.followSystem} width={20} height={20} />
                                                 </button>
-                                                <button className={styles.themeGroupOption} onClick={() => handleThemeSelect('light')} title={t.settings.lightTheme} aria-pressed={activeIndex === 1}>
+                                                <button className={styles.themeGroupOption} onClick={(e) => handleThemeSelect('light', e)} title={t.settings.lightTheme} aria-pressed={activeIndex === 1}>
                                                     <img src={lightIcon} alt={t.settings.lightTheme} width={20} height={20} />
                                                 </button>
-                                                <button className={styles.themeGroupOption} onClick={() => handleThemeSelect('dark')} title={t.settings.darkTheme} aria-pressed={activeIndex === 2}>
+                                                <button className={styles.themeGroupOption} onClick={(e) => handleThemeSelect('dark', e)} title={t.settings.darkTheme} aria-pressed={activeIndex === 2}>
                                                     <img src={darkIcon} alt={t.settings.darkTheme} width={20} height={20} />
                                                 </button>
                                             </div>
                                             <button
                                                 className={`${styles.defaultTheme} ${isDefaultTheme ? styles.defaultThemeActive : ''}`}
-                                                onClick={() => handleThemeSelect('default')}
+                                                onClick={(e) => handleThemeSelect('default', e)}
                                                 title={t.settings.defaultTheme}
                                                 aria-pressed={isDefaultTheme}
                                             >
@@ -649,7 +656,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                                                 />
                                                 <button
                                                     className={styles.textureOption}
-                                                    onClick={() => handleTextureSelect('none')}
+                                                    onClick={(e) => handleTextureSelect('none', e)}
                                                     title={t.settings.noTexture}
                                                     aria-pressed={texture === 'none'}
                                                 >
@@ -664,7 +671,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                                                         <button
                                                             key={textureId}
                                                             className={styles.textureOption}
-                                                            onClick={() => handleTextureSelect(textureId)}
+                                                            onClick={(e) => handleTextureSelect(textureId, e)}
                                                             title={language === 'zh' ? pattern.nameZh : pattern.name}
                                                             aria-pressed={texture === textureId}
                                                         >
@@ -707,7 +714,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                                                         key={preset.id}
                                                         ref={isThemeDefault ? defaultColorBtnRef : undefined}
                                                         className={`${styles.colorOption} ${isActive ? styles.colorOptionActive : ''} ${isThemeDefault && isDefaultTheme ? styles.skyModeOption : ''}`}
-                                                        onClick={() => handleGradientSelect(preset.id)}
+                                                        onClick={(e) => handleGradientSelect(preset.id, e)}
                                                         onMouseEnter={isThemeDefault && isDefaultTheme ? () => setShowSkyModeTooltip(true) : undefined}
                                                         onMouseLeave={isThemeDefault && isDefaultTheme ? () => setShowSkyModeTooltip(false) : undefined}
                                                         onFocus={isThemeDefault && isDefaultTheme ? () => setShowSkyModeTooltip(true) : undefined}
@@ -917,6 +924,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                                             <WidgetPreview size={WIDGET_SIZE} addLabel={t.settings.addShakeClockWidget}
                                                 onAdd={() => handleAddProductivityWidget('shakeClock')}>
                                                 {scale => <ShakeClockWidget preview scale={scale} />}
+                                            </WidgetPreview>
+                                            <WidgetPreview size={WIDGET_SIZE} addLabel={t.settings.addPosterClockWidget}
+                                                onAdd={() => handleAddProductivityWidget('posterClock')}>
+                                                {scale => <PosterClockWidget preview scale={scale} />}
+                                            </WidgetPreview>
+                                            <WidgetPreview size={WIDGET_SIZE} addLabel={t.settings.addCoinWidget}
+                                                onAdd={() => handleAddProductivityWidget('coin')}>
+                                                {scale => <CoinWidget preview scale={scale} />}
                                             </WidgetPreview>
                                         </div>
                                     </>

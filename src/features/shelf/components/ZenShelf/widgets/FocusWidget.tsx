@@ -232,6 +232,7 @@ export function FocusWidget({ value = DEFAULT_FOCUS, onChange, scale = 1, previe
     const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
     const gooFilterId = `focus-goo-${uid}`;
     const gooMaskId = `focus-mask-${uid}`;
+    const splitGradientId = `focus-split-grad-${uid}`;
     const now = useWidgetNow(250, preview);
     const wheelRef = useRef<HTMLDivElement>(null);
     const settleTimer = useRef<number>();
@@ -540,18 +541,22 @@ export function FocusWidget({ value = DEFAULT_FOCUS, onChange, scale = 1, previe
                     />
                 </div>
                 <div className={`${styles.timerActionGroup} ${isPaused ? styles.timerActionGroupSplit : ''} ${isActionPressed ? styles.timerActionGroupPressed : ''}`}>
-                    <svg className={styles.timerActionBlobs} viewBox="0 0 200 36" preserveAspectRatio="none" aria-hidden="true">
+                    <svg className={styles.timerActionBlobs} viewBox="-16 -14 232 64" preserveAspectRatio="none" aria-hidden="true">
                         <defs>
-                            <filter id={gooFilterId} colorInterpolationFilters="sRGB" x="-20%" y="-60%" width="140%" height="220%">
-                                <feGaussianBlur in="SourceGraphic" stdDeviation="5" result="blur" />
+                            <filter id={gooFilterId} filterUnits="userSpaceOnUse" colorInterpolationFilters="sRGB" x="-16" y="-14" width="232" height="64">
+                                <feGaussianBlur in="SourceGraphic" stdDeviation="6.5" result="blur" />
                                 <feColorMatrix
                                     in="blur"
                                     mode="matrix"
-                                    values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 28 -13.5"
+                                    values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 24 -11"
                                     result="goo"
                                 />
                             </filter>
-                            <mask id={gooMaskId} maskUnits="userSpaceOnUse" x="-20" y="-20" width="240" height="76">
+                            <linearGradient id={splitGradientId} gradientUnits="userSpaceOnUse" x1="36" y1="0" x2="48" y2="0">
+                                <stop offset="0%" className={styles.timerActionStopColor} />
+                                <stop offset="100%" className={styles.timerActionResumeColor} />
+                            </linearGradient>
+                            <mask id={gooMaskId} maskUnits="userSpaceOnUse" x="-16" y="-14" width="232" height="64">
                                 <g filter={`url(#${gooFilterId})`}>
                                     <rect x="0" y="0" width="36" height="36" rx="18" ry="18" fill="#fff" />
                                     <rect className={`${styles.timerActionBlob} ${styles.timerActionBlobSlide}`} x="48" y="0" width="152" height="36" rx="18" ry="18" fill="#fff" />
@@ -560,9 +565,8 @@ export function FocusWidget({ value = DEFAULT_FOCUS, onChange, scale = 1, previe
                             </mask>
                         </defs>
                         <g mask={`url(#${gooMaskId})`}>
-                            <rect className={`${styles.timerActionFill} ${styles.timerActionFillMain}`} x="0" y="0" width="200" height="36" />
-                            <rect className={`${styles.timerActionFill} ${styles.timerActionFillStop}`} x="0" y="0" width="42" height="36" />
-                            <rect className={`${styles.timerActionFill} ${styles.timerActionFillResume}`} x="42" y="0" width="158" height="36" />
+                            <rect className={`${styles.timerActionFill} ${styles.timerActionFillMain}`} x="-16" y="-14" width="232" height="64" />
+                            <rect className={`${styles.timerActionFill} ${styles.timerActionFillSplit}`} x="-16" y="-14" width="232" height="64" fill={`url(#${splitGradientId})`} />
                         </g>
                     </svg>
                     <button

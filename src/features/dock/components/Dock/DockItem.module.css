@@ -19,7 +19,8 @@
         overflow: hidden;
         outline: 1px solid var(--color-border);
         transition: transform var(--transition-normal),
-            box-shadow var(--transition-normal);
+            box-shadow var(--transition-normal),
+            outline-color var(--transition-theme);
         position: relative;
     }
 
@@ -64,6 +65,7 @@
     /* 非文件夹图标的背景色 */
     .nonFolderBg {
         background: var(--color-bg-white);
+        transition: background-color var(--transition-theme);
     }
 
     /* 图标悬停状态 - 向上举起效果 */
@@ -97,6 +99,7 @@
         background: var(--color-bg-tertiary);
         padding: calc(var(--icon-size) * 0.09375);
         border-radius: var(--icon-border-radius, var(--radius-default));
+        transition: background-color var(--transition-theme);
     }
 
     /* 文件夹图标块 - 单个网格元素 */
@@ -106,6 +109,7 @@
         border-radius: calc(var(--icon-size) * 0.125);
         overflow: hidden;
         background: var(--color-bg-white);
+        transition: background-color var(--transition-theme);
     }
 
     /* 文件夹网格内的图片 */
@@ -120,6 +124,7 @@
         width: 100%;
         height: 100%;
         background: var(--color-bg-secondary);
+        transition: background-color var(--transition-theme);
     }
 
     /* 删除按钮 - 编辑模式下显示 */

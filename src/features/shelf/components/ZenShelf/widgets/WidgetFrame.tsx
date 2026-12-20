@@ -88,16 +88,17 @@ export function useWidgetDay(preview = false) {
  */
 export function WidgetFrame({ children, scale = 1, preview = false, label, tone }: {
     children: React.ReactNode; scale?: number; preview?: boolean;
-    label: string; tone: 'calendar' | 'dateClock' | 'flipClock' | 'shakeClock' | 'focus' | 'countdown';
+    label: string; tone: 'calendar' | 'dateClock' | 'flipClock' | 'shakeClock' | 'posterClock' | 'focus' | 'countdown' | 'coin';
 }) {
     const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1;
-    const outer = WIDGET_SIZE * safeScale;
+    const outer = Math.round(WIDGET_SIZE * safeScale);
+    const renderedScale = outer / WIDGET_SIZE;
     return (
         <div
             style={{
                 width: outer,
                 height: outer,
-                '--widget-scale': safeScale,
+                '--widget-scale': renderedScale,
             } as React.CSSProperties}
             className={styles.frame}
             data-widget-frame
@@ -109,7 +110,7 @@ export function WidgetFrame({ children, scale = 1, preview = false, label, tone 
                 style={{
                     width: WIDGET_SIZE,
                     height: WIDGET_SIZE,
-                    ...(safeScale !== 1 ? { transform: `scale(${safeScale})` } : {}),
+                    ...(outer !== WIDGET_SIZE ? { transform: `scale(${renderedScale})` } : {}),
                 }}
                 onMouseDown={event => {
                     if ((event.target as HTMLElement).closest('button, input, select, label, form')) event.stopPropagation();
