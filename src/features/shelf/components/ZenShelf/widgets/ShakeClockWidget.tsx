@@ -24,8 +24,10 @@ function useCurrentMinute(preview: boolean) {
         const update = () => {
             window.clearTimeout(timer);
             const now = Date.now();
-            setMinute(Math.floor(now / MINUTE));
-            timer = window.setTimeout(update, MINUTE - now % MINUTE);
+            const currentMinute = Math.floor(now / MINUTE);
+            setMinute(prev => (prev === currentMinute ? prev : currentMinute));
+            if (document.hidden) return;
+            timer = window.setTimeout(update, MINUTE - now % MINUTE + 20);
         };
 
         update();
@@ -183,6 +185,7 @@ export const ShakeClockWidget = forwardRef<ShakeClockHandle, { scale?: number; p
                     drop();
                 }
             };
+            if (elements.length <= 2) return;
             // Letter widths determine the initial positions, so read them after the font loads.
             const { fontWeight, fontSize, fontFamily } = getComputedStyle(elements[2]);
             const font = `${fontWeight} ${fontSize} ${fontFamily}`;

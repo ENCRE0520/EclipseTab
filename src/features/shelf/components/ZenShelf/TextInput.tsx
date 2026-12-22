@@ -133,8 +133,11 @@ export const TextInput = forwardRef<TextInputHandle, TextInputProps>(({ x, y, in
         }
     }), [getCurrentEditText, getSubmittedContent, linkCard, onCancel, onSubmit]);
 
-    // 持久化字体大小到 localStorage
+    // 仅当字体大小发生变化时持久化到 localStorage，避免挂载时同步写入
+    const lastSavedFontSizeRef = useRef<number>(getLastFontSize());
     useEffect(() => {
+        if (lastSavedFontSizeRef.current === fontSize) return;
+        lastSavedFontSizeRef.current = fontSize;
         localStorage.setItem(LAST_FONT_SIZE_KEY, fontSize.toString());
     }, [fontSize]);
 
@@ -175,44 +178,75 @@ export const TextInput = forwardRef<TextInputHandle, TextInputProps>(({ x, y, in
         return () => window.clearTimeout(timer);
     }, [isEntering]);
 
-    // 字体大小更改时更新它
+    const renderedFontSize = fontSize * viewportScale;
+
+    // 字体大小或舞台缩放更改时更新实时预览字号
     useEffect(() => {
         if (inputRef.current) {
-            inputRef.current.style.fontSize = `${fontSize}px`;
+            inputRef.current.style.fontSize = `${renderedFontSize}px`;
         }
-    }, [fontSize]);
+    }, [renderedFontSize]);
 
-    // 计算独立自定义光标位置（不参与文字描边滤镜，空状态时位于占位符左侧）
+    const cachedPaddingRef = useRef<{ left: number; top: number } | null>(null);
+    const lastCaretMetricsRef = useRef<{ left: number; top: number; width: number; height: number } | null>(null);
+    const caretRafRef = useRef<number | null>(null);
+    const pendingResetBlinkRef = useRef(false);
+
+    useEffect(() => {
+        cachedPaddingRef.current = null;
+    }, [renderedFontSize, viewportScale]);
+
+    // 计算独立自定义光标位置（合帧执行 + 缓存 padding，避免每次按键多次触发 getComputedStyle 强制回流）
     const updateCaretPosition = useCallback((resetBlink: boolean = false) => {
         const inputEl = inputRef.current;
         const boxEl = inputBoxRef.current;
         if (!inputEl || !boxEl || document.activeElement !== inputEl || linkCard || isExiting) {
-            setCaretStyle(null);
+            if (lastCaretMetricsRef.current !== null) {
+                lastCaretMetricsRef.current = null;
+                setCaretStyle(null);
+            }
             return;
         }
 
-        const computed = window.getComputedStyle(inputEl);
-        const paddingLeft = parseFloat(computed.paddingLeft) || 16;
-        const paddingTop = parseFloat(computed.paddingTop) || 12;
-        const caretWidth = Math.max(2.5, Math.min(4, Number((fontSize * 0.075).toFixed(1))));
-        const defaultHeight = Math.round(fontSize * 0.94);
+        if (!cachedPaddingRef.current) {
+            const computed = window.getComputedStyle(inputEl);
+            cachedPaddingRef.current = {
+                left: parseFloat(computed.paddingLeft) || 16 * viewportScale,
+                top: parseFloat(computed.paddingTop) || 12 * viewportScale,
+            };
+        }
+        const { left: paddingLeft, top: paddingTop } = cachedPaddingRef.current;
+        const caretWidth = Math.max(2.5, Math.min(4, Number((renderedFontSize * 0.075).toFixed(1))));
+        const defaultHeight = Math.round(renderedFontSize * 0.94);
+
+        const applyCaretMetrics = (left: number, top: number, width: number, height: number) => {
+            const prev = lastCaretMetricsRef.current;
+            const changed = !prev ||
+                Math.abs(prev.left - left) > 0.25 ||
+                Math.abs(prev.top - top) > 0.25 ||
+                prev.width !== width ||
+                Math.abs(prev.height - height) > 0.25;
+            if (changed) {
+                lastCaretMetricsRef.current = { left, top, width, height };
+                setCaretStyle({ left, top, width, height });
+            }
+            if (resetBlink) setCaretBlinkKey(k => k + 1);
+        };
 
         if (inputEl.matches(':empty')) {
-            const left = hasCheckbox ? paddingLeft - 4 : paddingLeft - 6;
-            const lineHeight = fontSize * 0.95;
+            const left = hasCheckbox ? paddingLeft - 4 * viewportScale : paddingLeft - 6 * viewportScale;
+            const lineHeight = renderedFontSize * 0.95;
             const top = paddingTop + (lineHeight - defaultHeight) / 2;
-            setCaretStyle({ left, top, width: caretWidth, height: defaultHeight });
-            if (resetBlink) setCaretBlinkKey(k => k + 1);
+            applyCaretMetrics(left, top, caretWidth, defaultHeight);
             return;
         }
 
         const selection = window.getSelection();
-        if (!selection || selection.rangeCount === 0 || !inputEl.contains(selection.anchorNode)) {
-            setCaretStyle(null);
-            return;
-        }
-        if (!selection.isCollapsed) {
-            setCaretStyle(null);
+        if (!selection || selection.rangeCount === 0 || !inputEl.contains(selection.anchorNode) || !selection.isCollapsed) {
+            if (lastCaretMetricsRef.current !== null) {
+                lastCaretMetricsRef.current = null;
+                setCaretStyle(null);
+            }
             return;
         }
 
@@ -222,31 +256,48 @@ export const TextInput = forwardRef<TextInputHandle, TextInputProps>(({ x, y, in
         const rect = rects.length > 0 ? rects[0] : range.getBoundingClientRect();
 
         if (rect && (rect.height > 0 || rect.left > 0 || rect.top > 0)) {
-            const height = rect.height > 0 ? Math.max(rect.height * 0.92, fontSize * 0.85) : defaultHeight;
+            const height = rect.height > 0 ? Math.max(rect.height * 0.92, renderedFontSize * 0.85) : defaultHeight;
             const top = rect.top - boxRect.top + (rect.height > 0 ? (rect.height - height) / 2 : 0);
             const left = rect.left - boxRect.left;
-            setCaretStyle({ left, top, width: caretWidth, height });
+            applyCaretMetrics(left, top, caretWidth, height);
         } else {
             const top = Math.max(paddingTop, boxRect.height - paddingTop - defaultHeight);
-            setCaretStyle({ left: paddingLeft, top, width: caretWidth, height: defaultHeight });
+            applyCaretMetrics(paddingLeft, top, caretWidth, defaultHeight);
         }
-        if (resetBlink) setCaretBlinkKey(k => k + 1);
-    }, [fontSize, hasCheckbox, isExiting, linkCard]);
+    }, [renderedFontSize, viewportScale, hasCheckbox, isExiting, linkCard]);
+
+    const scheduleCaretUpdate = useCallback((resetBlink: boolean = false) => {
+        if (resetBlink) pendingResetBlinkRef.current = true;
+        if (caretRafRef.current !== null) return;
+        caretRafRef.current = requestAnimationFrame(() => {
+            caretRafRef.current = null;
+            const shouldReset = pendingResetBlinkRef.current;
+            pendingResetBlinkRef.current = false;
+            updateCaretPosition(shouldReset);
+        });
+    }, [updateCaretPosition]);
+
+    useEffect(() => {
+        return () => {
+            if (caretRafRef.current !== null) {
+                cancelAnimationFrame(caretRafRef.current);
+            }
+        };
+    }, []);
 
     useEffect(() => {
         const handleSelectionChange = () => {
             if (document.activeElement === inputRef.current) {
-                updateCaretPosition(true);
+                scheduleCaretUpdate(true);
             }
         };
         document.addEventListener('selectionchange', handleSelectionChange);
         return () => document.removeEventListener('selectionchange', handleSelectionChange);
-    }, [updateCaretPosition]);
+    }, [scheduleCaretUpdate]);
 
     useEffect(() => {
-        const rafId = requestAnimationFrame(() => updateCaretPosition(false));
-        return () => cancelAnimationFrame(rafId);
-    }, [editText, fontSize, hasCheckbox, isInputFocused, linkCard, updateCaretPosition]);
+        scheduleCaretUpdate(false);
+    }, [editText, fontSize, hasCheckbox, isInputFocused, linkCard, scheduleCaretUpdate]);
 
     // 触发工具栏和输入框的出场动画
     const triggerExit = useCallback((callback: () => void, animateInput: boolean = true) => {
@@ -529,13 +580,17 @@ export const TextInput = forwardRef<TextInputHandle, TextInputProps>(({ x, y, in
             style={{ left: position.x, top: position.y }}
         >
             {/* 实时预览贴纸 - 直接在背景上显示 */}
-            <div ref={inputWrapperRef} className={[
-                !linkCard ? styles.stickerText : '',
-                hasCheckbox ? styles.textStickerContainer : '',
-                linkCard ? styles.hasLinkCard : '',
-                isEntering ? styles.previewStickerEnter : '',
-                isPreviewExiting ? styles.previewStickerExit : '',
-            ].filter(Boolean).join(' ')}>
+            <div
+                ref={inputWrapperRef}
+                className={[
+                    !linkCard ? styles.stickerText : '',
+                    hasCheckbox ? styles.textStickerContainer : '',
+                    linkCard ? styles.hasLinkCard : '',
+                    isEntering ? styles.previewStickerEnter : '',
+                    isPreviewExiting ? styles.previewStickerExit : '',
+                ].filter(Boolean).join(' ')}
+                style={{ '--sticker-viewport-scale': viewportScale } as React.CSSProperties}
+            >
                 {hasCheckbox && (
                     <button
                         type="button"
@@ -547,7 +602,7 @@ export const TextInput = forwardRef<TextInputHandle, TextInputProps>(({ x, y, in
                         {isChecked && (
                             <span
                                 className={styles.toolbarIcon}
-                                style={{ WebkitMaskImage: `url(${checkIcon})`, maskImage: `url(${checkIcon})`, backgroundColor: 'var(--black)', width: 'var(--icon-size-sm)', height: 'var(--icon-size-sm)', position: 'absolute', left: '50%', top: '50%', transform: 'translate(-50%, -50%)' }}
+                                style={{ WebkitMaskImage: `url(${checkIcon})`, maskImage: `url(${checkIcon})`, backgroundColor: 'var(--black)', width: 'calc(var(--icon-size-sm) * var(--sticker-viewport-scale, 1))', height: 'calc(var(--icon-size-sm) * var(--sticker-viewport-scale, 1))', position: 'absolute', left: '50%', top: '50%', transform: 'translate(-50%, -50%)' }}
                             />
                         )}
                     </button>
@@ -577,25 +632,25 @@ export const TextInput = forwardRef<TextInputHandle, TextInputProps>(({ x, y, in
                             style={{
                                 color: getThemeAwareColor(textColor, theme),
                                 textAlign: textAlign,
-                                fontSize: `${fontSize}px`,
+                                fontSize: `${renderedFontSize}px`,
                             }}
                             onFocus={() => {
                                 setIsInputFocused(true);
-                                requestAnimationFrame(() => updateCaretPosition(true));
+                                scheduleCaretUpdate(true);
                             }}
                             onBlur={() => {
                                 setIsInputFocused(false);
+                                lastCaretMetricsRef.current = null;
                                 setCaretStyle(null);
                             }}
                             onInput={() => {
                                 syncInputState();
-                                requestAnimationFrame(() => updateCaretPosition(true));
+                                scheduleCaretUpdate(true);
                             }}
                             onKeyUp={() => {
-                                syncInputState();
-                                requestAnimationFrame(() => updateCaretPosition(true));
+                                scheduleCaretUpdate(true);
                             }}
-                            onMouseUp={() => requestAnimationFrame(() => updateCaretPosition(true))}
+                            onMouseUp={() => scheduleCaretUpdate(true)}
                             onKeyDown={handleKeyDown}
                             onPaste={handlePaste}
                             onClick={(e) => e.stopPropagation()}

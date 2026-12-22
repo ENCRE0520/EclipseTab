@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { SKY_TIME_PRESETS, type SkyTimeMode } from '@/features/theme/constants/gradients';
+import { getAdaptiveBgFrameIntervalMs } from '@/features/theme/utils/bgPerfMode';
 
 interface CloudSkyEffectProps {
     skyTimeMode: SkyTimeMode;
@@ -65,6 +66,7 @@ const FRAG_SRC = `
   uniform vec3 u_litColor;
   uniform vec3 u_midColor;
   uniform vec3 u_shadowColor;
+  uniform float u_hasClicks;
   uniform vec4 u_clicks[${MAX_CLICKS}]; // (uvX, uvY, age, strength)
 
   // 从预烘焙无缝噪点纹理构造连续多层 FBM（零分块、零矩形边界）
@@ -74,6 +76,7 @@ const FRAG_SRC = `
 
   // 计算点击打散场：返回 (uv偏移X, uv偏移Y, 密度侵蚀量)
   vec3 computeScatter(vec2 uv, float aspect, float layerWind) {
+    if (u_hasClicks < 0.5) return vec3(0.0);
     vec2 totalWarp = vec2(0.0);
     float totalErode = 0.0;
 
@@ -159,12 +162,18 @@ const FRAG_SRC = `
     // =====================================================================
     // 1. 远景层：高空连绵薄雾与丝缕卷云（柔和过渡，自然衔接中景）
     // =====================================================================
-    vec3 scFar = computeScatter(uv, aspect, 0.0028);
-    vec2 pFar = skyP * vec2(0.76, 1.18) + vec2(-u_time * 0.0040, 0.0) - scFar.xy * 0.65;
-    float dFar = cirrusField(pFar, u_time * 0.018) - scFar.z * 0.55;
-    float aFar = smoothstep(0.44, 0.86, dFar) * highSkyMask * 0.46;
-    vec3 colFar = mix(u_shadowColor, u_midColor, 0.72);
-    colFar = mix(colFar, u_litColor, smoothstep(0.48, 0.88, dFar) * 0.45);
+    float aFar = 0.0;
+    vec3 colFar = vec3(0.0);
+    if (highSkyMask > 0.002) {
+      vec3 scFar = computeScatter(uv, aspect, 0.0028);
+      vec2 pFar = skyP * vec2(0.76, 1.18) + vec2(-u_time * 0.0040, 0.0) - scFar.xy * 0.65;
+      float dFar = cirrusField(pFar, u_time * 0.018) - scFar.z * 0.55;
+      aFar = smoothstep(0.44, 0.86, dFar) * highSkyMask * 0.46;
+      if (aFar > 0.002) {
+        colFar = mix(u_shadowColor, u_midColor, 0.72);
+        colFar = mix(colFar, u_litColor, smoothstep(0.48, 0.88, dFar) * 0.45);
+      }
+    }
 
     // =====================================================================
     // 2. 中景层：连绵舒展的层积云带（与远/近景速度和柔度自然咬合）
@@ -179,41 +188,51 @@ const FRAG_SRC = `
     float midFeather = mix(0.20, 0.12, smoothstep(0.28, 0.74, midSoftZone));
     float aMid = smoothstep(0.56 - midFeather, 0.56 + midFeather, dMid) * upperSkyMask * 0.72;
 
-    // 中景柔和定向受光（保留云体内部微弱明暗细节，不死白）
-    float dMidLit = cumulusField(pMid + sunStep * 0.80, u_time * 0.024, midDetail * 0.6);
-    float midShadow = clamp((dMidLit - dMid) * 2.4 + 0.36, 0.0, 1.0);
-    vec3 colMid = mix(u_litColor, u_midColor, smoothstep(0.10, 0.58, midShadow));
-    colMid = mix(colMid, u_shadowColor, smoothstep(0.40, 0.92, midShadow) * 0.58);
+    // 中景柔和定向受光（无云像素跳过受光采样，数学完全等价）
+    vec3 colMid = vec3(0.0);
+    if (aMid > 0.003) {
+      float dMidLit = cumulusField(pMid + sunStep * 0.80, u_time * 0.024, midDetail * 0.6);
+      float midShadow = clamp((dMidLit - dMid) * 2.4 + 0.36, 0.0, 1.0);
+      colMid = mix(u_litColor, u_midColor, smoothstep(0.10, 0.58, midShadow));
+      colMid = mix(colMid, u_shadowColor, smoothstep(0.40, 0.92, midShadow) * 0.58);
+    }
 
     // =====================================================================
     // 3. 近景层：柔和立体的蓬松积云（收敛高光防过曝、缩小与中景反差）
     // =====================================================================
-    vec3 scNear = computeScatter(uv, aspect, 0.0076);
-    vec2 pNear = skyP * vec2(0.72, 1.12) + vec2(-u_time * 0.0110 + 7.4, 4.2) - scNear.xy * 1.15;
+    float nearMask = smoothstep(0.60, 0.12, uv.y);
+    float aNear = 0.0;
+    vec3 colNear = vec3(0.0);
+    if (nearMask > 0.002) {
+      vec3 scNear = computeScatter(uv, aspect, 0.0076);
+      vec2 pNear = skyP * vec2(0.72, 1.12) + vec2(-u_time * 0.0110 + 7.4, 4.2) - scNear.xy * 1.15;
 
-    // 近景云内部随机区域模糊（边缘柔度与中景平滑衔接，不显得硬切分层）
-    float nearSoftZone = sampleN(pNear * 0.28 + vec2(-u_time * 0.004, 2.1)).a;
-    float nearSharpness = smoothstep(0.24, 0.70, nearSoftZone);
-    float dNear = cumulusField(pNear, u_time * 0.032, mix(0.45, 0.88, nearSharpness)) - scNear.z;
+      // 近景云内部随机区域模糊（边缘柔度与中景平滑衔接，不显得硬切分层）
+      float nearSoftZone = sampleN(pNear * 0.28 + vec2(-u_time * 0.004, 2.1)).a;
+      float nearSharpness = smoothstep(0.24, 0.70, nearSoftZone);
+      float dNear = cumulusField(pNear, u_time * 0.032, mix(0.45, 0.88, nearSharpness)) - scNear.z;
 
-    float nearFeather = mix(0.18, 0.095, nearSharpness);
-    float nearCore = smoothstep(0.56 - nearFeather, 0.56 + nearFeather, dNear);
-    float nearHalo = smoothstep(0.42, 0.66, dNear) * 0.26;
-    float aNear = clamp(max(nearCore, nearHalo), 0.0, 1.0) * smoothstep(0.60, 0.12, uv.y) * 0.84;
+      float nearFeather = mix(0.18, 0.095, nearSharpness);
+      float nearCore = smoothstep(0.56 - nearFeather, 0.56 + nearFeather, dNear);
+      float nearHalo = smoothstep(0.42, 0.66, dNear) * 0.26;
+      aNear = clamp(max(nearCore, nearHalo), 0.0, 1.0) * nearMask * 0.84;
 
-    // 柔和体积光步进（抑制纯白死曝，让亮部也保留奶油般细腻的云纹层次）
-    float dLit1 = cumulusField(pNear + sunStep * 0.60, u_time * 0.032, 0.60);
-    float dLit2 = cumulusField(pNear + sunStep * 1.35, u_time * 0.032, 0.35);
-    float opticalDepth = clamp((dLit1 - dNear) * 2.2 + (dLit2 - dNear) * 1.5, -0.35, 1.0);
-    float thickness = smoothstep(0.48, 0.88, dNear);
+      // 柔和体积光步进（无云像素跳过两次光照采样，数学完全等价）
+      if (aNear > 0.003) {
+        float dLit1 = cumulusField(pNear + sunStep * 0.60, u_time * 0.032, 0.60);
+        float dLit2 = cumulusField(pNear + sunStep * 1.35, u_time * 0.032, 0.35);
+        float opticalDepth = clamp((dLit1 - dNear) * 2.2 + (dLit2 - dNear) * 1.5, -0.35, 1.0);
+        float thickness = smoothstep(0.48, 0.88, dNear);
 
-    float shadeAmount = smoothstep(-0.18, 0.68, opticalDepth + thickness * 0.30 + 0.10);
-    vec3 colNear = mix(u_litColor, u_midColor, smoothstep(0.05, 0.45, shadeAmount));
-    colNear = mix(colNear, u_shadowColor, smoothstep(0.36, 0.90, shadeAmount) * 0.74);
+        float shadeAmount = smoothstep(-0.18, 0.68, opticalDepth + thickness * 0.30 + 0.10);
+        colNear = mix(u_litColor, u_midColor, smoothstep(0.05, 0.45, shadeAmount));
+        colNear = mix(colNear, u_shadowColor, smoothstep(0.36, 0.90, shadeAmount) * 0.74);
 
-    // 克制的向阳亮边（仅在极少数迎光峰顶提亮，杜绝大面积过曝）
-    float silverLining = smoothstep(0.56, 0.84, dNear) * clamp(-opticalDepth * 1.5, 0.0, 1.0);
-    colNear = mix(colNear, u_litColor, silverLining * 0.28);
+        // 克制的向阳亮边（仅在极少数迎光峰顶提亮，杜绝大面积过曝）
+        float silverLining = smoothstep(0.56, 0.84, dNear) * clamp(-opticalDepth * 1.5, 0.0, 1.0);
+        colNear = mix(colNear, u_litColor, silverLining * 0.28);
+      }
+    }
 
     // =====================================================================
     // 从远到近做标准预乘 Alpha 合成（远景薄雾 -> 中景云带 -> 近景立体积云）
@@ -231,6 +250,21 @@ const FRAG_SRC = `
     gl_FragColor = vec4(outCol, outAlpha);
   }
 `;
+
+const NOISE_TEXTURE_SIZE = 256;
+let cachedCloudSkyNoiseData: Uint8Array | null = null;
+
+function getCachedCloudSkyNoiseData(): Uint8Array {
+    if (!cachedCloudSkyNoiseData) {
+        cachedCloudSkyNoiseData = createTileableNoiseTextureData(NOISE_TEXTURE_SIZE);
+    }
+    return cachedCloudSkyNoiseData;
+}
+
+/** 空闲预热天空噪点纹理，消除首次切换天空时的同步计算卡顿 */
+export function prewarmCloudSkyNoise(): void {
+    getCachedCloudSkyNoiseData();
+}
 
 /** 预烘焙 256x256 无缝可平铺多通道积云噪点纹理（R: fBM, G: 积云 Billow, B: 高频棉絮, A: 独立扭曲相位） */
 function createTileableNoiseTextureData(size: number): Uint8Array {
@@ -385,7 +419,7 @@ function getCloudPalette(
     };
 }
 
-export const CloudSkyEffect: React.FC<CloudSkyEffectProps> = ({
+export const CloudSkyEffect: React.FC<CloudSkyEffectProps> = React.memo(({
     skyTimeMode,
     isDefaultSky,
     className,
@@ -396,6 +430,11 @@ export const CloudSkyEffect: React.FC<CloudSkyEffectProps> = ({
 
     useEffect(() => {
         paletteRef.current = getCloudPalette(skyTimeMode, isDefaultSky);
+        if (!isDefaultSky || skyTimeMode !== 'auto') return;
+        const timer = window.setInterval(() => {
+            paletteRef.current = getCloudPalette('auto', true);
+        }, 60_000);
+        return () => window.clearInterval(timer);
     }, [skyTimeMode, isDefaultSky]);
 
     useEffect(() => {
@@ -454,8 +493,8 @@ export const CloudSkyEffect: React.FC<CloudSkyEffectProps> = ({
         gl.enableVertexAttribArray(posLoc);
         gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
 
-        const noiseSize = 256;
-        const noiseData = createTileableNoiseTextureData(noiseSize);
+        const noiseSize = NOISE_TEXTURE_SIZE;
+        const noiseData = getCachedCloudSkyNoiseData();
         const noiseTex = gl.createTexture();
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, noiseTex);
@@ -473,6 +512,7 @@ export const CloudSkyEffect: React.FC<CloudSkyEffectProps> = ({
             litColor: gl.getUniformLocation(program, 'u_litColor'),
             midColor: gl.getUniformLocation(program, 'u_midColor'),
             shadowColor: gl.getUniformLocation(program, 'u_shadowColor'),
+            hasClicks: gl.getUniformLocation(program, 'u_hasClicks'),
             clicks: gl.getUniformLocation(program, 'u_clicks[0]'),
         };
 
@@ -500,7 +540,11 @@ export const CloudSkyEffect: React.FC<CloudSkyEffectProps> = ({
         const clickUniformData = new Float32Array(MAX_CLICKS * 4);
         let nextClickSlot = 0;
 
-        const resize = () => {
+        // 仅在真正绘制前同步调整画布尺寸，避免 resize 事件提前清空 WebGL 绘图缓冲区导致窗口缩放闪烁
+        let needsResize = true;
+        const applyResizeIfNeeded = () => {
+            if (!needsResize) return;
+            needsResize = false;
             viewW = window.innerWidth;
             viewH = window.innerHeight;
             // 云朵本身柔和蓬松，0.85~1.0 DPR 即可保持极高清晰度同时大幅降低 4K 屏像素着色开销
@@ -513,8 +557,9 @@ export const CloudSkyEffect: React.FC<CloudSkyEffectProps> = ({
                 gl.viewport(0, 0, w, h);
             }
         };
-
-        resize();
+        const handleResize = () => {
+            needsResize = true;
+        };
 
         let downX = 0;
         let downY = 0;
@@ -554,27 +599,69 @@ export const CloudSkyEffect: React.FC<CloudSkyEffectProps> = ({
             nextClickSlot = (nextClickSlot + 1) % MAX_CLICKS;
         };
 
+        const resetPointerDown = () => {
+            downPointerId = null;
+        };
+
         let rafId: number | null = null;
-        let lastTime = performance.now();
+        let lastRenderTime = performance.now();
+        let isFirstFrame = true;
         let simTime = 0;
         let isHidden = document.visibilityState === 'hidden';
+        let isContextLost = false;
         const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+        gl.clearColor(0, 0, 0, 0);
+
         const renderFrame = (now: number) => {
-            const dt = Math.min((now - lastTime) / 1000, 0.05);
-            lastTime = now;
+            if (isContextLost) return;
+
+            const targetPalette = paletteRef.current;
+            let hasActiveClicks = false;
+            for (let i = 0; i < MAX_CLICKS; i++) {
+                if (clicks[i].active) {
+                    hasActiveClicks = true;
+                    break;
+                }
+            }
+            let isPaletteTransitioning = false;
+            for (let k = 0; k < 3; k++) {
+                if (
+                    Math.abs(targetPalette.lit[k] - currentLit[k]) > 0.0005 ||
+                    Math.abs(targetPalette.mid[k] - currentMid[k]) > 0.0005 ||
+                    Math.abs(targetPalette.shadow[k] - currentShadow[k]) > 0.0005
+                ) {
+                    isPaletteTransitioning = true;
+                    break;
+                }
+            }
+
+            const minIntervalMs = getAdaptiveBgFrameIntervalMs(hasActiveClicks, isPaletteTransitioning);
+            if (!isFirstFrame && !needsResize && now - lastRenderTime < minIntervalMs - 1) {
+                if (!isHidden) {
+                    rafId = requestAnimationFrame(renderFrame);
+                }
+                return;
+            }
+
+            applyResizeIfNeeded();
+            const dt = isFirstFrame ? 0 : Math.min((now - lastRenderTime) / 1000, 0.12);
+            lastRenderTime = now;
+            isFirstFrame = false;
 
             const motionScale = reducedMotion ? 0.15 : 1.0;
             simTime += dt * motionScale;
 
-            const targetPalette = paletteRef.current;
-            const colorLerp = Math.min(1, dt * 3.5);
-            for (let k = 0; k < 3; k++) {
-                currentLit[k] += (targetPalette.lit[k] - currentLit[k]) * colorLerp;
-                currentMid[k] += (targetPalette.mid[k] - currentMid[k]) * colorLerp;
-                currentShadow[k] += (targetPalette.shadow[k] - currentShadow[k]) * colorLerp;
+            if (isPaletteTransitioning) {
+                const colorLerp = Math.min(1, dt * 3.5);
+                for (let k = 0; k < 3; k++) {
+                    currentLit[k] += (targetPalette.lit[k] - currentLit[k]) * colorLerp;
+                    currentMid[k] += (targetPalette.mid[k] - currentMid[k]) * colorLerp;
+                    currentShadow[k] += (targetPalette.shadow[k] - currentShadow[k]) * colorLerp;
+                }
             }
 
+            hasActiveClicks = false;
             for (let i = 0; i < MAX_CLICKS; i++) {
                 const c = clicks[i];
                 if (c.active) {
@@ -582,6 +669,8 @@ export const CloudSkyEffect: React.FC<CloudSkyEffectProps> = ({
                     if (c.age >= CLICK_LIFETIME) {
                         c.active = false;
                         c.strength = 0;
+                    } else {
+                        hasActiveClicks = true;
                     }
                 }
                 const base = i * 4;
@@ -591,16 +680,16 @@ export const CloudSkyEffect: React.FC<CloudSkyEffectProps> = ({
                 clickUniformData[base + 3] = c.active ? c.strength : 0;
             }
 
-            gl.clearColor(0, 0, 0, 0);
             gl.clear(gl.COLOR_BUFFER_BIT);
-
-            gl.useProgram(program);
             gl.uniform2f(loc.resolution, viewW, viewH);
             gl.uniform1f(loc.time, simTime);
             gl.uniform3fv(loc.litColor, currentLit);
             gl.uniform3fv(loc.midColor, currentMid);
             gl.uniform3fv(loc.shadowColor, currentShadow);
-            gl.uniform4fv(loc.clicks, clickUniformData);
+            gl.uniform1f(loc.hasClicks, hasActiveClicks ? 1.0 : 0.0);
+            if (hasActiveClicks) {
+                gl.uniform4fv(loc.clicks, clickUniformData);
+            }
 
             gl.drawArrays(gl.TRIANGLES, 0, 6);
 
@@ -616,25 +705,40 @@ export const CloudSkyEffect: React.FC<CloudSkyEffectProps> = ({
                     cancelAnimationFrame(rafId);
                     rafId = null;
                 }
-            } else if (rafId === null) {
-                lastTime = performance.now();
+            } else if (rafId === null && !isContextLost) {
+                lastRenderTime = performance.now();
                 rafId = requestAnimationFrame(renderFrame);
             }
         };
 
-        window.addEventListener('resize', resize);
+        const handleContextLost = (e: Event) => {
+            e.preventDefault();
+            isContextLost = true;
+            if (rafId !== null) {
+                cancelAnimationFrame(rafId);
+                rafId = null;
+            }
+        };
+
+        window.addEventListener('resize', handleResize);
         window.addEventListener('pointerdown', handlePointerDown);
         window.addEventListener('pointerup', handlePointerUp);
+        window.addEventListener('pointercancel', resetPointerDown);
+        window.addEventListener('blur', resetPointerDown);
         document.addEventListener('visibilitychange', handleVisibilityChange);
+        canvas.addEventListener('webglcontextlost', handleContextLost);
 
         renderFrame(performance.now());
 
         return () => {
             if (rafId !== null) cancelAnimationFrame(rafId);
-            window.removeEventListener('resize', resize);
+            window.removeEventListener('resize', handleResize);
             window.removeEventListener('pointerdown', handlePointerDown);
             window.removeEventListener('pointerup', handlePointerUp);
+            window.removeEventListener('pointercancel', resetPointerDown);
+            window.removeEventListener('blur', resetPointerDown);
             document.removeEventListener('visibilitychange', handleVisibilityChange);
+            canvas.removeEventListener('webglcontextlost', handleContextLost);
 
             gl.deleteBuffer(quadBuffer);
             gl.deleteTexture(noiseTex);
@@ -653,4 +757,5 @@ export const CloudSkyEffect: React.FC<CloudSkyEffectProps> = ({
             aria-hidden="true"
         />
     );
-};
+});
+CloudSkyEffect.displayName = 'CloudSkyEffect';

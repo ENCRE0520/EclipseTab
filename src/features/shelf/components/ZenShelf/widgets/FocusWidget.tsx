@@ -233,7 +233,7 @@ export function FocusWidget({ value = DEFAULT_FOCUS, onChange, scale = 1, previe
     const gooFilterId = `focus-goo-${uid}`;
     const gooMaskId = `focus-mask-${uid}`;
     const splitGradientId = `focus-split-grad-${uid}`;
-    const now = useWidgetNow(250, preview);
+    const now = useWidgetNow(250, preview, value.endsAt !== null);
     const wheelRef = useRef<HTMLDivElement>(null);
     const settleTimer = useRef<number>();
     const mountedRef = useRef(false);

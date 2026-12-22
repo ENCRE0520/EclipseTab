@@ -61,6 +61,9 @@ interface Translations {
         tabOpeningBehavior: string;
         openInNewTab: string;
         openInCurrentTab: string;
+        compressPastedImages: string;
+        compressPastedImagesOn: string;
+        compressPastedImagesOff: string;
         fixIcons: string;
         fixIconsTooltip: string;
         exportBackup: string;
@@ -185,6 +188,9 @@ interface Translations {
         autoSyncTitle: string;
         neverSynced: string;
         localBackup: string;
+        configure: string;
+        collapse: string;
+        notConfigured: string;
     };
     dock: {
         emptyHint: string;
@@ -261,6 +267,9 @@ const translations: Record<Language, Translations> = {
             tabOpeningBehavior: 'Open Tabs In',
             openInNewTab: 'New',
             openInCurrentTab: 'Current',
+            compressPastedImages: 'Paste Image Quality',
+            compressPastedImagesOn: 'Compress',
+            compressPastedImagesOff: 'Original',
             fixIcons: 'Refresh Icons',
             fixIconsTooltip: 'Re-fetch icons for the current space. Useful for missing icons, fallback text icons, or old icons from previous versions.',
             exportBackup: 'Export Backup',
@@ -388,6 +397,9 @@ const translations: Record<Language, Translations> = {
             autoSyncTitle: 'Auto Sync',
             neverSynced: 'Never',
             localBackup: 'Local Backup',
+            configure: 'Configure',
+            collapse: 'Done',
+            notConfigured: 'Not configured',
         },
         textInput: {
             placeholder: 'Enter text...',
@@ -459,6 +471,9 @@ const translations: Record<Language, Translations> = {
             tabOpeningBehavior: '新标签页打开',
             openInNewTab: '开启',
             openInCurrentTab: '关闭',
+            compressPastedImages: '粘贴图片压缩',
+            compressPastedImagesOn: '压缩',
+            compressPastedImagesOff: '原图',
             fixIcons: '批量刷新图标',
             fixIconsTooltip: '重新获取当前空间的图标。适用于图标缺失、显示为文字兜底图标，或旧版本遗留图标需要更新的情况。',
             exportBackup: '导出备份',
@@ -586,6 +601,9 @@ const translations: Record<Language, Translations> = {
             autoSyncTitle: '自动同步',
             neverSynced: '从未',
             localBackup: '本地备份',
+            configure: '配置',
+            collapse: '收起',
+            notConfigured: '未配置服务器',
         },
         textInput: {
             placeholder: '输入文本...',

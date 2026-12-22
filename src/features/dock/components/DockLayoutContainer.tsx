@@ -1,10 +1,11 @@
-import React, { useState, useLayoutEffect, useCallback } from 'react';
+import React, { useState, useLayoutEffect, useCallback, useMemo } from 'react';
 import { useThemeData } from '@/features/theme/context/ThemeContext';
 import { useDockData, useDockUI, useDockDrag } from '@/features/dock/context/DockContext';
 import { Searcher } from '@/features/search/components/Searcher/Searcher';
 import { SEARCH_ENGINES } from '@/features/search/constants/searchEngines';
 import { Dock } from './Dock/Dock';
 import { DockItem } from '@/shared/types';
+import { openSafeUrl } from '@/shared/utils/url';
 import styles from '@/App.module.css';
 
 interface DockLayoutContainerProps {
@@ -86,7 +87,7 @@ export const DockLayoutContainer: React.FC<DockLayoutContainerProps> = React.mem
             setOpenFolderId(item.id);
             setFolderAnchor(rect ?? null);
         } else if (item.url) {
-            window.open(item.url, openInNewTab ? '_blank' : '_self');
+            openSafeUrl(item.url, openInNewTab);
         }
     }, [setOpenFolderId, setFolderAnchor, openInNewTab]);
 
@@ -96,6 +97,24 @@ export const DockLayoutContainer: React.FC<DockLayoutContainerProps> = React.mem
         }
     }, [setOpenFolderId]);
 
+    const handleLongPressEdit = useCallback(() => {
+        setIsEditMode(true);
+    }, [setIsEditMode]);
+
+    const handleDragEnd = useCallback(() => {
+        setDraggingItem(null);
+    }, [setDraggingItem]);
+
+    const externalDragItem = useMemo(
+        () => (draggingItem && !dockItems.some(item => item.id === draggingItem.id) ? draggingItem : null),
+        [draggingItem, dockItems]
+    );
+
+    const searcherContainerStyle = useMemo(
+        () => (dockWidth ? { width: `${dockWidth}px` } : undefined),
+        [dockWidth]
+    );
+
     const handleSearch = useCallback((query: string) => {
         if (selectedSearchEngine.id === 'default') {
             // @ts-ignore
@@ -104,12 +123,12 @@ export const DockLayoutContainer: React.FC<DockLayoutContainerProps> = React.mem
                 chrome.search.query({ text: query, disposition: 'CURRENT_TAB' });
                 return;
             }
-            window.open(`https://www.google.com/search?q=${encodeURIComponent(query)}`, openInNewTab ? '_blank' : '_self');
+            openSafeUrl(`https://www.google.com/search?q=${encodeURIComponent(query)}`, openInNewTab);
             return;
         }
 
         const searchUrl = `${selectedSearchEngine.url}${encodeURIComponent(query)}`;
-        window.open(searchUrl, openInNewTab ? '_blank' : '_self');
+        openSafeUrl(searchUrl, openInNewTab);
     }, [selectedSearchEngine, openInNewTab]);
 
     const handleCycleSearchEngine = useCallback((direction: 1 | -1) => {
@@ -137,7 +156,7 @@ export const DockLayoutContainer: React.FC<DockLayoutContainerProps> = React.mem
                 onSearchEngineClick={onSearchEngineClick}
                 onCycleSearchEngine={handleCycleSearchEngine}
                 openInNewTab={openInNewTab}
-                containerStyle={dockWidth ? { width: `${dockWidth}px` } : undefined}
+                containerStyle={searcherContainerStyle}
             />
             <Dock
                 items={dockItems}
@@ -150,11 +169,11 @@ export const DockLayoutContainer: React.FC<DockLayoutContainerProps> = React.mem
                 onDropToFolder={handleDropOnFolder}
                 onDragToOpenFolder={handleDragToFolder}
                 onHoverOpenFolder={handleHoverOpenFolder}
-                onLongPressEdit={() => setIsEditMode(true)}
-                onWidthChange={(w) => setDockWidth(w)}
-                onDragStart={(item) => setDraggingItem(item)}
-                onDragEnd={() => setDraggingItem(null)}
-                externalDragItem={draggingItem && !dockItems.some(item => item.id === draggingItem.id) ? draggingItem : null}
+                onLongPressEdit={handleLongPressEdit}
+                onWidthChange={setDockWidth}
+                onDragStart={setDraggingItem}
+                onDragEnd={handleDragEnd}
+                externalDragItem={externalDragItem}
             />
         </div>
     );

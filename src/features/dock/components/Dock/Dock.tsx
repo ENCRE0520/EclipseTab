@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { DockItem as DockItemType } from '@/shared/types';
 import { DockItem } from './DockItem';
 import { AddIcon } from './AddIcon';
@@ -12,6 +12,7 @@ import { useDragAndDrop } from '@/features/dock/hooks/useDragAndDrop';
 import { useDockDrag, useDockUI } from '@/features/dock/context/DockContext';
 import { useSpaces } from '@/features/spaces/context/SpacesContext';
 import { useLanguage } from '@/shared/context/LanguageContext';
+import { beginUiInteraction } from '@/features/theme/utils/bgPerfMode';
 import { generateFolderIcon } from '@/features/dock/utils/iconFetcher';
 import {
     EASE_SWIFT,
@@ -39,7 +40,7 @@ interface DockProps {
     onDragEnd?: () => void;
 }
 
-export const Dock: React.FC<DockProps> = ({
+const DockComponent: React.FC<DockProps> = ({
     items,
     isEditMode,
     onItemClick,
@@ -87,106 +88,21 @@ export const Dock: React.FC<DockProps> = ({
     const dockContentRef = useRef<HTMLDivElement>(null);
     const dragWidthRafRef = useRef<number | null>(null);
     const dragWidthTimeoutRef = useRef<number | null>(null);
+    const switchTimersRef = useRef<number[]>([]);
+    const switchRafsRef = useRef<number[]>([]);
 
-    // 空间切换处理 - 包含宽度锁定和动画序列逻辑
-    const handleSpaceSwitch = useCallback(() => {
-        if (isSwitching || spaces.length <= 1) return;
+    const clearSpaceSwitchTimers = useCallback(() => {
+        switchTimersRef.current.forEach(id => window.clearTimeout(id));
+        switchTimersRef.current = [];
+        switchRafsRef.current.forEach(id => cancelAnimationFrame(id));
+        switchRafsRef.current = [];
+    }, []);
 
-        // 保存当前宽度（切换前）用于过渡
-        const startWidth = dockContentRef.current
-            ? dockContentRef.current.getBoundingClientRect().width
-            : 0;
+    useEffect(() => clearSpaceSwitchTimers, [clearSpaceSwitchTimers]);
 
-        // 锁定当前宽度
-        if (dockContentRef.current && startWidth > 0) {
-            dockContentRef.current.style.width = `${startWidth}px`;
-        }
-
-        setIsSwitching(true);
-        setAnimationPhase('exiting');
-
-        // 动画时长配置（加快版）
-        const EXIT_DURATION = 120;    // 原 200ms
-        const ENTER_DURATION = 200;   // 原 350ms
-        const STAGGER_DELAY = 15;     // 原 30ms
-        const WIDTH_TRANSITION = 250; // 原 500ms
-
-        // 退场动画结束后：先设为 hidden，再切换数据，最后触发入场动画
-        setTimeout(() => {
-            // 1. 设置为 hidden 阶段
-            setAnimationPhase('hidden');
-
-            // 2. 切换数据
-            switchToNextSpace();
-
-            // 3. 等待渲染完成，然后开始宽度过渡和入场动画
-            setTimeout(() => {
-                setAnimationPhase('entering');
-
-                // 触发宽度过渡 - 使用双重 rAF 确保 Firefox 兼容性
-                if (dockContentRef.current) {
-                    // 临时移除宽度锁定，获取新的自然宽度
-                    dockContentRef.current.style.width = '';
-                    const targetWidth = dockContentRef.current.getBoundingClientRect().width;
-
-                    // 只有当宽度有变化时才做过渡动画
-                    if (startWidth > 0 && Math.abs(targetWidth - startWidth) > 1) {
-                        const el = dockContentRef.current;
-
-                        // 立即设置回起始宽度，并添加过渡类
-                        el.style.width = `${startWidth}px`;
-                        el.classList.add(styles.widthTransition);
-
-                        // 双重 rAF: 确保在 Firefox 生产扩展环境也能触发过渡
-                        // 第一个 rAF: 浏览器将起始宽度渲染到屏幕
-                        // 第二个 rAF: 设置目标宽度，此时浏览器识别为值变化，触发过渡
-                        requestAnimationFrame(() => {
-                            requestAnimationFrame(() => {
-                                if (dockContentRef.current) {
-                                    dockContentRef.current.style.width = `${targetWidth}px`;
-
-                                    // 过渡结束后清除固定宽度和过渡类
-                                    setTimeout(() => {
-                                        if (dockContentRef.current) {
-                                            dockContentRef.current.style.width = '';
-                                            dockContentRef.current.classList.remove(styles.widthTransition);
-                                        }
-                                    }, WIDTH_TRANSITION);
-                                }
-                            });
-                        });
-                    }
-                    // 如果宽度没变化，不需要额外处理
-                }
-
-                // 入场动画结束后恢复状态
-                const enterDuration = ENTER_DURATION + items.length * STAGGER_DELAY;
-                setTimeout(() => {
-                    setAnimationPhase('idle');
-                    setIsSwitching(false);
-                }, enterDuration);
-            }, 10);
-        }, EXIT_DURATION);
-    }, [isSwitching, spaces.length, items.length, switchToNextSpace, setIsSwitching]);
-
-    // 空间管理菜单状态
-    const [showSpaceMenu, setShowSpaceMenu] = useState(false);
-    const [spaceMenuAnchor, setSpaceMenuAnchor] = useState<DOMRect | null>(null);
-
-    // SpaceSwitcher 快速切换器状态
-    const [showSpaceSwitcher, setShowSpaceSwitcher] = useState(false);
-    const navigatorRef = useRef<HTMLDivElement>(null);
-
-    const handleNavigatorLongPress = useCallback(() => {
-        if (spaces.length <= 1) return;
-        setShowSpaceSwitcher(true);
-    }, [spaces.length]);
-
-    const handleSpaceSwitcherSelect = useCallback((spaceId: string) => {
-        if (spaceId === currentSpace.id) return;
-
-        // 使用带动画的切换 - 复用空间切换动画逻辑
-        if (isSwitching) return;
+    // 统一的空间切换动画执行器（支持按目标空间实际图标数量计算入场时长，并在卸载时安全清理）
+    const runSpaceSwitchAnimation = useCallback((performSwitch: () => void, targetItemCount: number) => {
+        clearSpaceSwitchTimers();
 
         const startWidth = dockContentRef.current
             ? dockContentRef.current.getBoundingClientRect().width
@@ -204,13 +120,11 @@ export const Dock: React.FC<DockProps> = ({
         const STAGGER_DELAY = 15;
         const WIDTH_TRANSITION = 250;
 
-        setTimeout(() => {
+        const t1 = window.setTimeout(() => {
             setAnimationPhase('hidden');
+            performSwitch();
 
-            // 使用 switchToSpace 跳转到指定空间
-            switchToSpace(spaceId);
-
-            setTimeout(() => {
+            const t2 = window.setTimeout(() => {
                 setAnimationPhase('entering');
 
                 if (dockContentRef.current) {
@@ -222,30 +136,62 @@ export const Dock: React.FC<DockProps> = ({
                         el.style.width = `${startWidth}px`;
                         el.classList.add(styles.widthTransition);
 
-                        requestAnimationFrame(() => {
-                            requestAnimationFrame(() => {
+                        const raf1 = requestAnimationFrame(() => {
+                            const raf2 = requestAnimationFrame(() => {
                                 if (dockContentRef.current) {
                                     dockContentRef.current.style.width = `${targetWidth}px`;
-                                    setTimeout(() => {
+                                    const t3 = window.setTimeout(() => {
                                         if (dockContentRef.current) {
                                             dockContentRef.current.style.width = '';
                                             dockContentRef.current.classList.remove(styles.widthTransition);
                                         }
                                     }, WIDTH_TRANSITION);
+                                    switchTimersRef.current.push(t3);
                                 }
                             });
+                            switchRafsRef.current.push(raf2);
                         });
+                        switchRafsRef.current.push(raf1);
                     }
                 }
 
-                const enterDuration = ENTER_DURATION + items.length * STAGGER_DELAY;
-                setTimeout(() => {
+                const enterDuration = ENTER_DURATION + targetItemCount * STAGGER_DELAY;
+                const t4 = window.setTimeout(() => {
                     setAnimationPhase('idle');
                     setIsSwitching(false);
                 }, enterDuration);
+                switchTimersRef.current.push(t4);
             }, 10);
+            switchTimersRef.current.push(t2);
         }, EXIT_DURATION);
-    }, [isSwitching, currentSpace.id, items.length, switchToSpace, setIsSwitching]);
+        switchTimersRef.current.push(t1);
+    }, [clearSpaceSwitchTimers, setIsSwitching]);
+
+    // 空间切换处理 - 包含宽度锁定和动画序列逻辑
+    const handleSpaceSwitch = useCallback(() => {
+        if (isSwitching || spaces.length <= 1) return;
+        const nextSpace = spaces[(currentIndex + 1) % spaces.length];
+        runSpaceSwitchAnimation(switchToNextSpace, nextSpace?.apps.length ?? items.length);
+    }, [isSwitching, spaces, currentIndex, items.length, switchToNextSpace, runSpaceSwitchAnimation]);
+
+    // 空间管理菜单状态
+    const [showSpaceMenu, setShowSpaceMenu] = useState(false);
+    const [spaceMenuAnchor, setSpaceMenuAnchor] = useState<DOMRect | null>(null);
+
+    // SpaceSwitcher 快速切换器状态
+    const [showSpaceSwitcher, setShowSpaceSwitcher] = useState(false);
+    const navigatorRef = useRef<HTMLDivElement>(null);
+
+    const handleNavigatorLongPress = useCallback(() => {
+        if (spaces.length <= 1) return;
+        setShowSpaceSwitcher(true);
+    }, [spaces.length]);
+
+    const handleSpaceSwitcherSelect = useCallback((spaceId: string) => {
+        if (spaceId === currentSpace.id || isSwitching) return;
+        const targetSpace = spaces.find(s => s.id === spaceId);
+        runSpaceSwitchAnimation(() => switchToSpace(spaceId), targetSpace?.apps.length ?? items.length);
+    }, [isSwitching, currentSpace.id, spaces, items.length, switchToSpace, runSpaceSwitchAnimation]);
 
     const handleSpaceSwitcherClose = useCallback(() => {
         setShowSpaceSwitcher(false);
@@ -316,6 +262,12 @@ export const Dock: React.FC<DockProps> = ({
     });
 
     const isInteracting = dragState.isDragging || dragState.isAnimatingReturn || !!externalDragItem;
+
+    // Dock 图标拖拽期间通知动态背景降频，保障 60/120fps 丝滑跟手
+    useEffect(() => {
+        if (!isInteracting) return;
+        return beginUiInteraction();
+    }, [isInteracting]);
 
     // Flex content has an auto width, so transition it through measured pixel
     // values. Reading the current width before changing the target also makes
@@ -624,3 +576,5 @@ export const Dock: React.FC<DockProps> = ({
         </header>
     );
 };
+
+export const Dock = React.memo(DockComponent);

@@ -22,6 +22,22 @@ interface BatchImportViewProps {
     onClose: () => void;
 }
 
+interface CardsScrollState {
+    canLeft: boolean;
+    canRight: boolean;
+    isOverflowing: boolean;
+    activeIndex: number;
+    progress: number;
+}
+
+const INITIAL_SCROLL_STATE: CardsScrollState = {
+    canLeft: false,
+    canRight: false,
+    isOverflowing: false,
+    activeIndex: 0,
+    progress: 0,
+};
+
 const AI_PROMPT_EN = `I need you to generate a browser new-tab extension space configuration file. Please strictly follow this JSON format:
 
 {
@@ -96,6 +112,7 @@ function BatchImportDialog({ onClose }: Pick<BatchImportViewProps, 'onClose'>) {
     const [cards, setCards] = useState<CardData[]>(() => [createEmptyCard()]);
     const [targetSpaceId, setTargetSpaceId] = useState<string>(() => currentSpace.id);
     const [isSpaceMenuOpen, setIsSpaceMenuOpen] = useState(false);
+    const [scrollState, setScrollState] = useState<CardsScrollState>(INITIAL_SCROLL_STATE);
     const [copyResult, setCopyResult] = useState<'copied' | 'failed'>();
     const [isImporting, setIsImporting] = useState(false);
     const [importError, setImportError] = useState('');
@@ -120,6 +137,44 @@ function BatchImportDialog({ onClose }: Pick<BatchImportViewProps, 'onClose'>) {
     const activePanelMethod = methods.find(method => method.id === panelMode);
     const targetSpace = spaces.find(space => space.id === targetSpaceId) || currentSpace;
     const selectedCount = cards.filter(card => card.name.trim()).length;
+
+    // 同步多卡片滚动状态（左右可滚动方向、当前居中卡片索引、进度比例）
+    const updateScrollState = useCallback(() => {
+        const area = cardsAreaRef.current;
+        if (!area) {
+            setScrollState(INITIAL_SCROLL_STATE);
+            return;
+        }
+        const maxScroll = Math.max(0, area.scrollWidth - area.clientWidth);
+        const isOverflowing = maxScroll > 2;
+        const canLeft = area.scrollLeft > 4;
+        const canRight = area.scrollLeft < maxScroll - 4;
+        const progress = isOverflowing ? Math.min(1, Math.max(0, area.scrollLeft / maxScroll)) : 0;
+
+        let activeIndex = 0;
+        const areaRect = area.getBoundingClientRect();
+        const centerX = areaRect.left + areaRect.width / 2;
+        const cardEls = area.querySelectorAll<HTMLElement>('[data-card-id]');
+        let minDistance = Infinity;
+        cardEls.forEach((el, idx) => {
+            const rect = el.getBoundingClientRect();
+            const dist = Math.abs(rect.left + rect.width / 2 - centerX);
+            if (dist < minDistance) {
+                minDistance = dist;
+                activeIndex = idx;
+            }
+        });
+
+        setScrollState(prev =>
+            prev.canLeft === canLeft &&
+            prev.canRight === canRight &&
+            prev.isOverflowing === isOverflowing &&
+            prev.activeIndex === activeIndex &&
+            Math.abs(prev.progress - progress) < 0.005
+                ? prev
+                : { canLeft, canRight, isOverflowing, activeIndex, progress }
+        );
+    }, []);
 
     // 在卡片列表变更前记录所有卡片当前的水平位置，供变更后执行 FLIP 平移动效
     const captureCardPositions = useCallback(() => {
@@ -178,6 +233,34 @@ function BatchImportDialog({ onClose }: Pick<BatchImportViewProps, 'onClose'>) {
         document.addEventListener('mousedown', handlePointerDown);
         return () => document.removeEventListener('mousedown', handlePointerDown);
     }, [isSpaceMenuOpen]);
+
+    // 监听多卡片容器滚动、滚轮横向滚动与尺寸变化
+    useEffect(() => {
+        const area = cardsAreaRef.current;
+        if (!area || panelMode !== 'manual') return;
+
+        updateScrollState();
+
+        const handleWheel = (event: WheelEvent) => {
+            if (area.scrollWidth <= area.clientWidth) return;
+            if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+                event.preventDefault();
+                area.scrollLeft += event.deltaY;
+            }
+        };
+
+        area.addEventListener('scroll', updateScrollState, { passive: true });
+        area.addEventListener('wheel', handleWheel, { passive: false });
+
+        const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateScrollState) : null;
+        observer?.observe(area);
+
+        return () => {
+            area.removeEventListener('scroll', updateScrollState);
+            area.removeEventListener('wheel', handleWheel);
+            observer?.disconnect();
+        };
+    }, [panelMode, cards.length, updateScrollState]);
 
     useLayoutEffect(() => {
         const dialog = dialogRef.current;
@@ -254,13 +337,34 @@ function BatchImportDialog({ onClose }: Pick<BatchImportViewProps, 'onClose'>) {
         if (area.scrollWidth > area.clientWidth) {
             area.scrollTo({ left: area.scrollWidth, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
         }
-    }, [cards.length, panelMode]);
+        updateScrollState();
+    }, [cards.length, panelMode, updateScrollState]);
 
     useEffect(() => {
         if (copyResult !== 'copied') return;
         const timer = window.setTimeout(() => setCopyResult(undefined), 2000);
         return () => window.clearTimeout(timer);
     }, [copyResult]);
+
+    const scrollCardsBy = (direction: -1 | 1) => {
+        const area = cardsAreaRef.current;
+        if (!area) return;
+        area.scrollBy({
+            left: direction * 312,
+            behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+        });
+    };
+
+    const scrollToCard = (index: number) => {
+        const area = cardsAreaRef.current;
+        if (!area) return;
+        const target = area.querySelectorAll<HTMLElement>('[data-card-id]')[index];
+        target?.scrollIntoView({
+            behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+            inline: 'center',
+            block: 'nearest',
+        });
+    };
 
     const openMethod = (next: ImportMode) => {
         if (mode || isTransitioning || isClosing) return;
@@ -453,7 +557,6 @@ function BatchImportDialog({ onClose }: Pick<BatchImportViewProps, 'onClose'>) {
                 else requestClose();
             }}
         >
-
             <div className={styles.stage} onClick={handleStageBackdropClick}>
                 {!mode && (
                     <div
@@ -500,58 +603,108 @@ function BatchImportDialog({ onClose }: Pick<BatchImportViewProps, 'onClose'>) {
                         >
                             {panelMode === 'manual' ? (
                                 <>
-                                    <div className={styles.manualTopBar}>
+                                    <div className={styles.cardsViewport}>
                                         <button
                                             type="button"
-                                            className={styles.manualNavBtn}
+                                            className={`${styles.scrollNavBtn} ${styles.scrollNavLeft}`}
+                                            data-visible={scrollState.canLeft}
+                                            tabIndex={scrollState.canLeft ? 0 : -1}
+                                            aria-hidden={!scrollState.canLeft}
+                                            onClick={() => scrollCardsBy(-1)}
+                                            aria-label={texts.back}
+                                        >
+                                            <span className={styles.scrollNavBtnInner}>
+                                                <span className={styles.glyph} style={{ maskImage: `url(${backIcon})` }} aria-hidden="true" />
+                                            </span>
+                                        </button>
+
+                                        <div
+                                            ref={cardsAreaRef}
+                                            className={styles.cardsArea}
+                                            data-fade-left={scrollState.canLeft || undefined}
+                                            data-fade-right={scrollState.canRight || undefined}
+                                        >
+                                            {cards.map((card, index) => (
+                                                <BatchImportCard
+                                                    key={card.id}
+                                                    data={card}
+                                                    index={index}
+                                                    canRemove={cards.length > 1}
+                                                    onChange={handleCardChange}
+                                                    onRemove={handleCardRemove}
+                                                />
+                                            ))}
+                                        </div>
+
+                                        <button
+                                            type="button"
+                                            className={`${styles.scrollNavBtn} ${styles.scrollNavRight}`}
+                                            data-visible={scrollState.canRight}
+                                            tabIndex={scrollState.canRight ? 0 : -1}
+                                            aria-hidden={!scrollState.canRight}
+                                            onClick={() => scrollCardsBy(1)}
+                                            aria-label="Next"
+                                        >
+                                            <span className={styles.scrollNavBtnInner}>
+                                                <span className={`${styles.glyph} ${styles.glyphFlip}`} style={{ maskImage: `url(${backIcon})` }} aria-hidden="true" />
+                                            </span>
+                                        </button>
+                                    </div>
+
+                                    {scrollState.isOverflowing && (
+                                        <div className={styles.cardIndicatorBar}>
+                                            {cards.length <= 12 ? (
+                                                <div className={styles.cardDots} role="tablist" aria-label="Cards">
+                                                    {cards.map((card, index) => (
+                                                        <button
+                                                            key={card.id}
+                                                            type="button"
+                                                            className={styles.cardDot}
+                                                            data-active={index === scrollState.activeIndex || undefined}
+                                                            onClick={() => scrollToCard(index)}
+                                                            aria-label={`#${index + 1}`}
+                                                        />
+                                                    ))}
+                                                </div>
+                                            ) : (
+                                                <div className={styles.cardMiniProgress}>
+                                                    <div className={styles.cardMiniTrack}>
+                                                        <span
+                                                            className={styles.cardMiniThumb}
+                                                            style={{ transform: `translateX(${scrollState.progress * 200}%)` }}
+                                                        />
+                                                    </div>
+                                                    <span className={styles.cardMiniCount}>
+                                                        {scrollState.activeIndex + 1} / {cards.length}
+                                                    </span>
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
+
+                                    <footer className={styles.bottomBar}>
+                                        <button
+                                            type="button"
+                                            className={styles.barIconBtn}
                                             onClick={goBack}
                                             disabled={isTransitioning || isImporting || isClosing}
                                             aria-label={texts.back}
                                             title={texts.back}
                                         >
-                                            <span className={styles.manualNavBtnInner}>
-                                                <span className={styles.glyph} style={{ maskImage: `url(${backIcon})` }} aria-hidden="true" />
-                                            </span>
+                                            <span className={styles.glyph} style={{ maskImage: `url(${backIcon})` }} aria-hidden="true" />
                                         </button>
+
+                                        <span className={styles.bottomBarDivider} aria-hidden="true" />
+
                                         <button
                                             type="button"
-                                            className={styles.manualNavBtn}
-                                            onClick={requestClose}
-                                            disabled={isImporting || isClosing}
-                                            aria-label={texts.close}
-                                            title={texts.close}
-                                        >
-                                            <span className={styles.manualNavBtnInner}>
-                                                <span className={styles.glyph} style={{ maskImage: `url(${closeIcon})` }} aria-hidden="true" />
-                                            </span>
-                                        </button>
-                                    </div>
-
-                                    <div ref={cardsAreaRef} className={styles.cardsArea}>
-                                        {cards.map((card, index) => (
-                                            <BatchImportCard
-                                                key={card.id}
-                                                data={card}
-                                                index={index}
-                                                canRemove={cards.length > 1}
-                                                onChange={handleCardChange}
-                                                onRemove={handleCardRemove}
-                                            />
-                                        ))}
-                                    </div>
-
-                                    <footer className={styles.bottomBar}>
-                                        <button
-                                            type="button"
-                                            className={styles.addCardBtn}
+                                            className={styles.barIconBtn}
                                             onClick={handleAddCard}
                                             aria-label={texts.addCard}
                                             title={texts.addCard}
                                         >
                                             <span className={styles.glyph} style={{ maskImage: `url(${plusIcon})` }} aria-hidden="true" />
                                         </button>
-
-                                        <span className={styles.bottomBarDivider} aria-hidden="true" />
 
                                         <div ref={spacePickerRef} className={styles.spacePicker}>
                                             <button
@@ -609,6 +762,19 @@ function BatchImportDialog({ onClose }: Pick<BatchImportViewProps, 'onClose'>) {
                                         >
                                             <span>{texts.addAll}</span>
                                             <span className={styles.countText}>({selectedCount})</span>
+                                        </button>
+
+                                        <span className={styles.bottomBarDivider} aria-hidden="true" />
+
+                                        <button
+                                            type="button"
+                                            className={styles.barIconBtn}
+                                            onClick={requestClose}
+                                            disabled={isImporting || isClosing}
+                                            aria-label={texts.close}
+                                            title={texts.close}
+                                        >
+                                            <span className={styles.glyph} style={{ maskImage: `url(${closeIcon})` }} aria-hidden="true" />
                                         </button>
                                     </footer>
                                 </>

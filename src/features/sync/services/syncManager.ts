@@ -43,6 +43,28 @@ type CloudSnapshot = SnapshotPackage & {
 const MANIFEST_PATH = `${SNAPSHOT_DIR}/manifest.json`;
 const DATA_PATH = `${SNAPSHOT_DIR}/data.json`;
 const PERMISSION_DENIED = 'Permission denied. Allow access to the WebDAV server and try again.';
+const ASSET_CONCURRENCY = 6;
+
+// 同步互斥锁：防止自动同步与手动上传/下载并发执行造成状态损坏
+let isSyncInFlight = false;
+
+async function runWithConcurrency<T, R>(
+    items: T[],
+    limit: number,
+    worker: (item: T) => Promise<R>
+): Promise<R[]> {
+    if (items.length === 0) return [];
+    const results = new Array<R>(items.length);
+    let nextIndex = 0;
+    const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+        while (nextIndex < items.length) {
+            const idx = nextIndex++;
+            results[idx] = await worker(items[idx]);
+        }
+    });
+    await Promise.all(workers);
+    return results;
+}
 
 /** 获取同步选项 */
 function getSyncOptions(): SyncOptions {
@@ -66,19 +88,21 @@ async function blobToJson<T>(blob: Blob): Promise<T> {
 }
 
 async function uploadSnapshot(config: WebDAVConfig, snapshot: SnapshotPackage): Promise<SyncResult> {
-    const manifestResult = await uploadText(config, MANIFEST_PATH, JSON.stringify(snapshot.manifest, null, 2));
-    if (!manifestResult.ok) return manifestResult;
+    // 原子提交顺序：先并发上传资产 -> 上传 data.json -> 最后上传 manifest.json 作为提交标记
+    // 这样即使中途断网，云端 manifest 仍指向完整一致的上一版本
+    let assetOk = 0;
+    let assetFail = 0;
+    await runWithConcurrency(snapshot.assets, ASSET_CONCURRENCY, async (asset) => {
+        const result = await uploadFile(config, `${SNAPSHOT_DIR}/${asset.path}`, asset.blob, asset.blob.type || undefined);
+        if (result.ok) assetOk++;
+        else assetFail++;
+    });
 
     const dataResult = await uploadText(config, DATA_PATH, JSON.stringify(snapshot.data, null, 2));
     if (!dataResult.ok) return dataResult;
 
-    let assetOk = 0;
-    let assetFail = 0;
-    for (const asset of snapshot.assets) {
-        const result = await uploadFile(config, `${SNAPSHOT_DIR}/${asset.path}`, asset.blob, asset.blob.type || undefined);
-        if (result.ok) assetOk++;
-        else assetFail++;
-    }
+    const manifestResult = await uploadText(config, MANIFEST_PATH, JSON.stringify(snapshot.manifest, null, 2));
+    if (!manifestResult.ok) return manifestResult;
 
     await cleanupSnapshotAssets(config, snapshot);
 
@@ -90,10 +114,12 @@ async function cleanupSnapshotAssets(config: WebDAVConfig, snapshot: SnapshotPac
     const keep = new Set(snapshot.assets.map(asset => asset.path));
     for (const dir of ['assets/favicons', 'assets/stickers', 'assets/wallpapers']) {
         const files = await listFiles(config, `${SNAPSHOT_DIR}/${dir}`);
-        for (const file of files) {
-            const path = `${dir}/${file}`;
-            if (!keep.has(path)) await deleteFile(config, `${SNAPSHOT_DIR}/${path}`);
-        }
+        const stalePaths = files
+            .map(file => `${dir}/${file}`)
+            .filter(path => !keep.has(path));
+        await runWithConcurrency(stalePaths, ASSET_CONCURRENCY, (path) =>
+            deleteFile(config, `${SNAPSHOT_DIR}/${path}`)
+        );
     }
 }
 
@@ -109,10 +135,11 @@ async function downloadCloudSnapshot(config: WebDAVConfig, includeAssets: boolea
         const data = await blobToJson<SnapshotPackage['data']>(dataResult.blob);
         const assets: SnapshotPackage['assets'] = [];
         if (includeAssets) {
-            for (const asset of getSnapshotAssetRefs(manifest)) {
+            const refs = getSnapshotAssetRefs(manifest);
+            await runWithConcurrency(refs, ASSET_CONCURRENCY, async (asset) => {
                 const result = await downloadFile(config, `${SNAPSHOT_DIR}/${asset.path}`);
                 if (result.ok && result.blob) assets.push({ path: asset.path, blob: result.blob });
-            }
+            });
         }
         return { manifest, data, assets, isLegacy: false };
     }
@@ -259,6 +286,7 @@ export async function testConnection(): Promise<SyncResult> {
  * 上传数据到云端（覆盖新版 snapshot，不覆盖旧云备份）
  */
 export async function uploadToCloud(requestPermission = true): Promise<SyncResult> {
+    if (isSyncInFlight) return { ok: false, message: 'Sync already in progress' };
     const config = getWebDAVConfig();
     if (!config) return { ok: false, message: 'Please configure WebDAV connection first' };
 
@@ -269,18 +297,23 @@ export async function uploadToCloud(requestPermission = true): Promise<SyncResul
         return { ok: false, message: PERMISSION_DENIED };
     }
 
-    const options = getSyncOptions();
-    const snapshot = await createSnapshot({
-        includeWallpaper: options.syncWallpaper,
-        includeStickers: options.syncStickers,
-        includeFavicons: true,
-    });
-    const result = await uploadSnapshot(config, snapshot);
-    if (!result.ok) return result;
+    isSyncInFlight = true;
+    try {
+        const options = getSyncOptions();
+        const snapshot = await createSnapshot({
+            includeWallpaper: options.syncWallpaper,
+            includeStickers: options.syncStickers,
+            includeFavicons: true,
+        });
+        const result = await uploadSnapshot(config, snapshot);
+        if (!result.ok) return result;
 
-    localStorage.setItem('EclipseTab_lastSyncTime', String(snapshot.manifest.lastUpdated));
-    saveUploadFingerprint();
-    return result;
+        localStorage.setItem('EclipseTab_lastSyncTime', String(snapshot.manifest.lastUpdated));
+        saveUploadFingerprint();
+        return result;
+    } finally {
+        isSyncInFlight = false;
+    }
 }
 
 /**
@@ -288,6 +321,7 @@ export async function uploadToCloud(requestPermission = true): Promise<SyncResul
  * 检测冲突：如果云端比本地旧，询问用户是否仍要覆盖
  */
 export async function downloadFromCloud(force = false): Promise<SyncResult & { hasConflict?: boolean; remoteTime?: number; localTime?: number }> {
+    if (isSyncInFlight) return { ok: false, message: 'Sync already in progress' };
     const config = getWebDAVConfig();
     if (!config) return { ok: false, message: 'Please configure WebDAV connection first' };
 
@@ -296,6 +330,7 @@ export async function downloadFromCloud(force = false): Promise<SyncResult & { h
         return { ok: false, message: PERMISSION_DENIED };
     }
 
+    isSyncInFlight = true;
     try {
         const snapshot = await downloadCloudSnapshot(config, true);
         if (!snapshot) return { ok: false, message: 'No backup file found on cloud' };
@@ -326,6 +361,8 @@ export async function downloadFromCloud(force = false): Promise<SyncResult & { h
         return { ok: true, message: `Restored from ${source} (${new Date(remoteTime).toLocaleString()})` };
     } catch {
         return { ok: false, message: 'Failed to parse cloud backup file' };
+    } finally {
+        isSyncInFlight = false;
     }
 }
 

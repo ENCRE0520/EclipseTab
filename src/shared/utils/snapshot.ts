@@ -1,7 +1,7 @@
 import packageInfo from '../../../package.json';
 import { FAVICON_PREFIX, getDomainFromRef } from '@/features/dock/utils/iconCache';
 import { DockItem, Sticker } from '@/shared/types';
-import { db, FaviconItem, WallpaperItem } from './db';
+import { db, FaviconItem, StickerImageItem, WallpaperItem } from './db';
 import { storage } from './storage';
 
 export type SnapshotOptions = {
@@ -24,6 +24,8 @@ export type FaviconAssetRef = AssetRef & {
 
 export type StickerImageAssetRef = AssetRef & {
   id: string;
+  originalPath?: string;
+  originalType?: string;
 };
 
 export type WallpaperAssetRef = AssetRef & {
@@ -140,8 +142,8 @@ export async function createSnapshot(options: SnapshotOptions = {}): Promise<Sna
   if (includeFavicons) {
     const domains = new Set<string>();
     for (const space of spaces.spaces) collectFaviconDomains(space.apps, domains);
-    for (const domain of domains) {
-      const item = await db.getFavicon(domain);
+    const faviconsMap = await db.getFavicons(Array.from(domains));
+    for (const [domain, item] of faviconsMap) {
       if (!item?.data) continue;
       const path = `assets/favicons/${safeName(domain)}.${extensionFromType(item.data.type, 'ico')}`;
       assets.push({ path, blob: item.data });
@@ -159,12 +161,24 @@ export async function createSnapshot(options: SnapshotOptions = {}): Promise<Sna
   if (includeStickers) {
     const ids = collectStickerImageIds(stickers);
     collectStickerImageIds(deletedStickers, ids);
-    for (const id of ids) {
-      const item = await db.getStickerImage(id);
+    const stickerImagesMap = await db.getStickerImages(Array.from(ids));
+    for (const [id, item] of stickerImagesMap) {
       if (!item?.data) continue;
       const path = `assets/stickers/${safeName(id)}.${extensionFromType(item.data.type, 'png')}`;
       assets.push({ path, blob: item.data });
-      stickerImageAssets.push({ path, id, type: item.data.type || 'image/png' });
+      let originalPath: string | undefined;
+      let originalType: string | undefined;
+      if (item.originalData) {
+        originalType = item.originalData.type || 'image/png';
+        originalPath = `assets/stickers/${safeName(id)}-original.${extensionFromType(originalType, 'png')}`;
+        assets.push({ path: originalPath, blob: item.originalData });
+      }
+      stickerImageAssets.push({
+        path,
+        id,
+        type: item.data.type || 'image/png',
+        ...(originalPath ? { originalPath, originalType } : {}),
+      });
     }
   }
 
@@ -225,7 +239,7 @@ export async function applySnapshot(snapshot: SnapshotPackage, clearAssets = tru
   if (snapshot.manifest.type !== 'eclipse-tab-snapshot' || snapshot.manifest.version !== 2) {
     throw new Error('Unsupported snapshot');
   }
-  if (!snapshot.data.spaces?.spaces || !Array.isArray(snapshot.data.spaces.spaces)) {
+  if (!snapshot.data.spaces?.spaces || !Array.isArray(snapshot.data.spaces.spaces) || snapshot.data.spaces.spaces.length === 0) {
     throw new Error('Invalid snapshot data');
   }
 
@@ -238,36 +252,52 @@ export async function applySnapshot(snapshot: SnapshotPackage, clearAssets = tru
     if (oldWallpapers.length > 0) await db.removeMultiple(oldWallpapers.map(item => item.id));
   }
 
+  const faviconItems: FaviconItem[] = [];
   for (const asset of snapshot.manifest.assets.favicons || []) {
     const blob = blobs.get(asset.path);
     if (!blob) continue;
-    const item: FaviconItem = {
+    faviconItems.push({
       domain: asset.domain,
       data: blob,
       isFallback: asset.isFallback,
       iconSmall: asset.iconSmall,
       lastUpdated: asset.lastUpdated,
-    };
-    await db.saveFavicon(item);
+    });
+  }
+  if (faviconItems.length > 0) {
+    await db.saveFavicons(faviconItems);
   }
 
+  const stickerImageItems: StickerImageItem[] = [];
   for (const asset of snapshot.manifest.assets.stickerImages || []) {
     const blob = blobs.get(asset.path);
-    if (blob) await db.saveStickerImage({ id: asset.id, data: blob });
+    if (!blob) continue;
+    const originalData = asset.originalPath ? blobs.get(asset.originalPath) : undefined;
+    stickerImageItems.push({
+      id: asset.id,
+      data: blob,
+      ...(originalData ? { originalData } : {}),
+    });
+  }
+  if (stickerImageItems.length > 0) {
+    await db.saveStickerImages(stickerImageItems);
   }
 
+  const wallpaperItems: WallpaperItem[] = [];
   for (const asset of snapshot.manifest.assets.wallpapers || []) {
     const blob = blobs.get(asset.path);
     if (!blob) continue;
     const thumbnail = asset.thumbnailPath ? blobs.get(asset.thumbnailPath) : undefined;
-    const item: WallpaperItem = {
+    wallpaperItems.push({
       id: asset.id,
       data: blob,
       thumbnail,
       createdAt: asset.createdAt || Date.now(),
       type: asset.wallpaperType,
-    };
-    await db.save(item);
+    });
+  }
+  if (wallpaperItems.length > 0) {
+    await db.saveMultiple(wallpaperItems);
   }
 
   storage.saveSpaces(snapshot.data.spaces);
@@ -339,6 +369,9 @@ export function getSnapshotAssetRefs(manifest: SnapshotManifest): { path: string
   return [
     ...manifest.assets.favicons,
     ...manifest.assets.stickerImages,
+    ...manifest.assets.stickerImages
+      .filter(asset => asset.originalPath)
+      .map(asset => ({ path: asset.originalPath!, type: asset.originalType || 'image/png' })),
     ...manifest.assets.wallpapers,
     ...manifest.assets.wallpapers
       .filter(asset => asset.thumbnailPath)

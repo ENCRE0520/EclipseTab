@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { getSkyColorsForMode, type SkyTimeMode } from '@/features/theme/constants/gradients';
+import { getAdaptiveBgFrameIntervalMs } from '@/features/theme/utils/bgPerfMode';
 
 interface CloudSeaEffectProps {
     skyTimeMode: SkyTimeMode;
@@ -68,12 +69,13 @@ const VOLUMETRIC_FRAG_SRC = `
 
   uniform sampler2D u_noise;
   uniform vec2 u_res;
-  uniform float u_time;
-  uniform vec2 u_seedOffset;
+  uniform float u_timeBreath;
+  uniform vec3 u_camPos;
   uniform vec3 u_sunColor;
   uniform vec3 u_skyAmbColor;
   uniform vec3 u_deepColor;
   uniform vec3 u_hazeColor;
+  uniform float u_hasClicks;
   uniform vec4 u_clicks[6];
 
   // 纯空间静态 4x4 Bayer 抖动（不含 u_time，零闪烁且消除体积层切感）
@@ -121,6 +123,7 @@ const VOLUMETRIC_FRAG_SRC = `
 
   // Nubis Perlin-Worley 真 3D 体积积云密度场：y in [0.0, 3.65]
   float sampleCloudDensity(vec3 p, int detailLevel) {
+    if (p.y <= 0.0 || p.y >= 3.72) return 0.0;
     // 随高度轻微风切倾斜：打破呆板的垂直对称，形成自然舒展的积云轮廓
     float sx = p.x + p.y * 0.36;
     float sz = p.z + p.y * 0.18;
@@ -130,10 +133,9 @@ const VOLUMETRIC_FRAG_SRC = `
     float wx = sx + (warp.r - 0.5) * 7.8;
     float wz = sz + (warp.a - 0.5) * 7.8;
 
-    // 超大尺度天气锋面 + 极缓慢时间呼吸：随航线推进在丰盈密集云海与疏朗开阔云群间自然交替
+    // 超大尺度天气锋面 + 极缓慢时间呼吸（u_timeBreath 帧内常量已提升至 CPU uniform，零每像素 sin 开销）
     vec4 wFront = texture2D(u_noise, vec2(wx * 0.0045 + 0.37, wz * 0.0045 + 0.61));
-    float timeBreath = sin(u_time * 0.042 + u_seedOffset.x) * 0.11 + sin(u_time * 0.019 + u_seedOffset.y) * 0.07;
-    float weatherBias = (wFront.r - 0.5) * 0.34 + timeBreath;
+    float weatherBias = (wFront.r - 0.5) * 0.34 + u_timeBreath;
 
     // 多尺度天气分布图：生成高低错落的积云带与柔和云谷
     vec4 wMacro = texture2D(u_noise, vec2(wx * 0.015 + 0.11, wz * 0.015 + 0.27));
@@ -175,23 +177,29 @@ const VOLUMETRIC_FRAG_SRC = `
 
   void main() {
     vec2 uv = v_screenUv;
+    if (uv.y < 0.16) {
+      gl_FragColor = vec4(0.0);
+      return;
+    }
     float aspect = u_res.x / max(1.0, u_res.y);
 
     // 点击拨散云海：柔和推开点击附近的云体并随风复原
     vec2 pushUv = vec2(0.0);
     float clickThin = 1.0;
-    for (int k = 0; k < 6; k++) {
-      vec4 ck = u_clicks[k];
-      if (ck.w > 0.001) {
-        float env = smoothstep(0.0, 0.28, ck.z) * exp(-ck.z * 0.42) * ck.w;
-        vec2 delta = vec2((uv.x - ck.x) * aspect, uv.y - ck.y);
-        float dist2 = dot(delta, delta);
-        float rad = 0.20 + ck.z * 0.024;
-        float mask = exp(-dist2 / (rad * rad)) * env;
-        if (mask > 0.002) {
-          vec2 dir = delta / sqrt(dist2 + 1e-4);
-          pushUv -= vec2(dir.x / aspect, dir.y * 0.65) * mask * 0.055;
-          clickThin *= max(0.32, 1.0 - mask * 0.58);
+    if (u_hasClicks > 0.5) {
+      for (int k = 0; k < 6; k++) {
+        vec4 ck = u_clicks[k];
+        if (ck.w > 0.001) {
+          float env = smoothstep(0.0, 0.28, ck.z) * exp(-ck.z * 0.42) * ck.w;
+          vec2 delta = vec2((uv.x - ck.x) * aspect, uv.y - ck.y);
+          float dist2 = dot(delta, delta);
+          float rad = 0.20 + ck.z * 0.024;
+          float mask = exp(-dist2 / (rad * rad)) * env;
+          if (mask > 0.002) {
+            vec2 dir = delta / sqrt(dist2 + 1e-4);
+            pushUv -= vec2(dir.x / aspect, dir.y * 0.65) * mask * 0.055;
+            clickThin *= max(0.32, 1.0 - mask * 0.58);
+          }
         }
       }
     }
@@ -205,10 +213,10 @@ const VOLUMETRIC_FRAG_SRC = `
       1.0
     ));
 
-    // 高空悠闲巡航机位：每次打开随机起始航域，轻微横向蜿蜒并缓慢迎面推进
-    float camX = u_seedOffset.x + sin(u_time * 0.016 + u_seedOffset.y) * 16.0;
-    float camY = 5.05;
-    float camZ = u_seedOffset.y + u_time * 0.48;
+    // 高空悠闲巡航机位（帧内常量已提升至 CPU uniform）
+    float camX = u_camPos.x;
+    float camY = u_camPos.y;
+    float camZ = u_camPos.z;
     vec3 sunDir = normalize(vec3(0.65, 0.54, 0.53));
 
     vec3 accumCol = vec3(0.0);
@@ -294,6 +302,10 @@ const BLUR_H_FRAG_SRC = `
   uniform vec2 u_step;
 
   void main() {
+    if (v_texUv.y > 0.84) {
+      gl_FragColor = vec4(0.0);
+      return;
+    }
     vec4 sum = texture2D(u_tex, v_texUv) * 0.204164;
     sum += texture2D(u_tex, v_texUv + u_step * 1.407333) * 0.304005;
     sum += texture2D(u_tex, v_texUv - u_step * 1.407333) * 0.304005;
@@ -329,11 +341,14 @@ const COMPOSITE_FRAG_SRC = `
   }
 
   void main() {
-    vec4 sum = texture2D(u_tex, v_texUv) * 0.204164;
-    sum += texture2D(u_tex, v_texUv + u_step * 1.407333) * 0.304005;
-    sum += texture2D(u_tex, v_texUv - u_step * 1.407333) * 0.304005;
-    sum += texture2D(u_tex, v_texUv + u_step * 3.294215) * 0.093913;
-    sum += texture2D(u_tex, v_texUv - u_step * 3.294215) * 0.093913;
+    vec4 sum = vec4(0.0);
+    if (v_screenUv.y >= 0.13) {
+      sum = texture2D(u_tex, v_texUv) * 0.204164;
+      sum += texture2D(u_tex, v_texUv + u_step * 1.407333) * 0.304005;
+      sum += texture2D(u_tex, v_texUv - u_step * 1.407333) * 0.304005;
+      sum += texture2D(u_tex, v_texUv + u_step * 3.294215) * 0.093913;
+      sum += texture2D(u_tex, v_texUv - u_step * 3.294215) * 0.093913;
+    }
 
     vec3 rgb = sum.rgb;
     float a = clamp(sum.a, 0.0, 1.0);
@@ -363,6 +378,21 @@ const COMPOSITE_FRAG_SRC = `
     gl_FragColor = vec4(rgb, a);
   }
 `;
+
+const VOLUMETRIC_NOISE_SIZE = 256;
+let cachedVolumetricNoiseData: Uint8Array | null = null;
+
+function getCachedVolumetricCloudNoiseData(): Uint8Array {
+    if (!cachedVolumetricNoiseData) {
+        cachedVolumetricNoiseData = createVolumetricCloudNoiseData(VOLUMETRIC_NOISE_SIZE);
+    }
+    return cachedVolumetricNoiseData;
+}
+
+/** 空闲预热云海 3D Perlin-Worley 噪点纹理，消除首次切换云海时的 150-250ms 同步卡顿 */
+export function prewarmCloudSeaNoise(): void {
+    getCachedVolumetricCloudNoiseData();
+}
 
 /** 预烘焙 256x256 无缝 Nubis Perlin-Worley 4 通道体积云纹理 */
 function createVolumetricCloudNoiseData(size: number): Uint8Array {
@@ -587,7 +617,7 @@ function getCloudSeaPalette(skyTimeMode: SkyTimeMode, isDefaultSky: boolean): Cl
     };
 }
 
-export const CloudSeaEffect: React.FC<CloudSeaEffectProps> = ({
+export const CloudSeaEffect: React.FC<CloudSeaEffectProps> = React.memo(({
     skyTimeMode,
     isDefaultSky,
     className,
@@ -646,6 +676,7 @@ export const CloudSeaEffect: React.FC<CloudSeaEffectProps> = ({
             }
             gl.attachShader(prog, vs);
             gl.attachShader(prog, fs);
+            gl.bindAttribLocation(prog, 0, 'a_pos');
             gl.linkProgram(prog);
             gl.deleteShader(vs);
             gl.deleteShader(fs);
@@ -674,14 +705,14 @@ export const CloudSeaEffect: React.FC<CloudSeaEffectProps> = ({
             new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]),
             gl.STATIC_DRAW,
         );
+        gl.enableVertexAttribArray(0);
+        gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+        gl.disable(gl.BLEND);
+        gl.clearColor(0, 0, 0, 0);
 
-        const volPosLoc = gl.getAttribLocation(volProg, 'a_pos');
-        const blurHPosLoc = gl.getAttribLocation(blurHProg, 'a_pos');
-        const compPosLoc = gl.getAttribLocation(compositeProg, 'a_pos');
-
-        // 预烘焙 256x256 无缝 Nubis Perlin-Worley 4 通道体积云纹理
-        const noiseSize = 256;
-        const noiseData = createVolumetricCloudNoiseData(noiseSize);
+        // 预烘焙 256x256 无缝 Nubis Perlin-Worley 4 通道体积云纹理（模块级缓存，避免重挂载重复计算）
+        const noiseSize = VOLUMETRIC_NOISE_SIZE;
+        const noiseData = getCachedVolumetricCloudNoiseData();
         const noiseTex = gl.createTexture();
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, noiseTex);
@@ -726,12 +757,13 @@ export const CloudSeaEffect: React.FC<CloudSeaEffectProps> = ({
         const volLoc = {
             noise: gl.getUniformLocation(volProg, 'u_noise'),
             res: gl.getUniformLocation(volProg, 'u_res'),
-            time: gl.getUniformLocation(volProg, 'u_time'),
-            seedOffset: gl.getUniformLocation(volProg, 'u_seedOffset'),
+            timeBreath: gl.getUniformLocation(volProg, 'u_timeBreath'),
+            camPos: gl.getUniformLocation(volProg, 'u_camPos'),
             sunColor: gl.getUniformLocation(volProg, 'u_sunColor'),
             skyAmbColor: gl.getUniformLocation(volProg, 'u_skyAmbColor'),
             deepColor: gl.getUniformLocation(volProg, 'u_deepColor'),
             hazeColor: gl.getUniformLocation(volProg, 'u_hazeColor'),
+            hasClicks: gl.getUniformLocation(volProg, 'u_hasClicks'),
             clicks: gl.getUniformLocation(volProg, 'u_clicks[0]'),
         };
 
@@ -781,7 +813,11 @@ export const CloudSeaEffect: React.FC<CloudSeaEffectProps> = ({
         const clickUniformData = new Float32Array(MAX_CLICKS * 4);
         let nextClickSlot = 0;
 
-        const resize = () => {
+        // 仅在真正绘制前同步调整画布与 FBO 尺寸，避免 resize 事件提前清空 WebGL 绘图缓冲区导致窗口缩放闪烁
+        let needsResize = true;
+        const applyResizeIfNeeded = () => {
+            if (!needsResize) return;
+            needsResize = false;
             viewW = window.innerWidth;
             viewH = window.innerHeight;
             const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
@@ -804,8 +840,9 @@ export const CloudSeaEffect: React.FC<CloudSeaEffectProps> = ({
                 gl.bindTexture(gl.TEXTURE_2D, null);
             }
         };
-
-        resize();
+        const handleResize = () => {
+            needsResize = true;
+        };
 
         let downX = 0;
         let downY = 0;
@@ -845,40 +882,74 @@ export const CloudSeaEffect: React.FC<CloudSeaEffectProps> = ({
             nextClickSlot = (nextClickSlot + 1) % MAX_CLICKS;
         };
 
+        const resetPointerDown = () => {
+            downPointerId = null;
+        };
+
         let rafId: number | null = null;
-        let lastTime = performance.now();
+        let lastRenderTime = performance.now();
+        let isFirstFrame = true;
         let simTime = 0;
         const seedOffsetX = Math.random() * 64;
         const seedOffsetZ = Math.random() * 64;
         let isHidden = document.visibilityState === 'hidden';
+        let isContextLost = false;
         const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-        const bindFullscreenQuad = (attribLoc: number) => {
-            gl.bindBuffer(gl.ARRAY_BUFFER, quadBuffer);
-            gl.enableVertexAttribArray(attribLoc);
-            gl.vertexAttribPointer(attribLoc, 2, gl.FLOAT, false, 0, 0);
-        };
-
         const renderFrame = (now: number) => {
-            const dt = Math.min((now - lastTime) / 1000, 0.05);
-            lastTime = now;
+            if (isContextLost) return;
+
+            const targetPalette = paletteRef.current;
+            let hasActiveClicks = false;
+            for (let i = 0; i < MAX_CLICKS; i++) {
+                if (clicks[i].active) {
+                    hasActiveClicks = true;
+                    break;
+                }
+            }
+            let isPaletteTransitioning = false;
+            for (let k = 0; k < 3; k++) {
+                if (
+                    Math.abs(targetPalette.sun[k] - currentSun[k]) > 0.0005 ||
+                    Math.abs(targetPalette.skyAmb[k] - currentSkyAmb[k]) > 0.0005 ||
+                    Math.abs(targetPalette.skyHorizon[k] - currentSkyHorizon[k]) > 0.0005
+                ) {
+                    isPaletteTransitioning = true;
+                    break;
+                }
+            }
+
+            const minIntervalMs = getAdaptiveBgFrameIntervalMs(hasActiveClicks, isPaletteTransitioning);
+            if (!isFirstFrame && !needsResize && now - lastRenderTime < minIntervalMs - 1) {
+                if (!isHidden) {
+                    rafId = requestAnimationFrame(renderFrame);
+                }
+                return;
+            }
+
+            applyResizeIfNeeded();
+            const dt = isFirstFrame ? 0 : Math.min((now - lastRenderTime) / 1000, 0.12);
+            lastRenderTime = now;
+            isFirstFrame = false;
 
             const motionScale = reducedMotion ? 0.15 : 1.0;
             simTime += dt * motionScale;
 
-            const targetPalette = paletteRef.current;
-            const colorLerp = Math.min(1, dt * 3.5);
-            for (let k = 0; k < 3; k++) {
-                currentSun[k] += (targetPalette.sun[k] - currentSun[k]) * colorLerp;
-                currentSkyAmb[k] += (targetPalette.skyAmb[k] - currentSkyAmb[k]) * colorLerp;
-                currentDeep[k] += (targetPalette.deep[k] - currentDeep[k]) * colorLerp;
-                currentHaze[k] += (targetPalette.haze[k] - currentHaze[k]) * colorLerp;
-                currentBottom[k] += (targetPalette.bottom[k] - currentBottom[k]) * colorLerp;
-                currentSkyTop[k] += (targetPalette.skyTop[k] - currentSkyTop[k]) * colorLerp;
-                currentSkyMid[k] += (targetPalette.skyMid[k] - currentSkyMid[k]) * colorLerp;
-                currentSkyHorizon[k] += (targetPalette.skyHorizon[k] - currentSkyHorizon[k]) * colorLerp;
+            if (isPaletteTransitioning) {
+                const colorLerp = Math.min(1, dt * 3.5);
+                for (let k = 0; k < 3; k++) {
+                    currentSun[k] += (targetPalette.sun[k] - currentSun[k]) * colorLerp;
+                    currentSkyAmb[k] += (targetPalette.skyAmb[k] - currentSkyAmb[k]) * colorLerp;
+                    currentDeep[k] += (targetPalette.deep[k] - currentDeep[k]) * colorLerp;
+                    currentHaze[k] += (targetPalette.haze[k] - currentHaze[k]) * colorLerp;
+                    currentBottom[k] += (targetPalette.bottom[k] - currentBottom[k]) * colorLerp;
+                    currentSkyTop[k] += (targetPalette.skyTop[k] - currentSkyTop[k]) * colorLerp;
+                    currentSkyMid[k] += (targetPalette.skyMid[k] - currentSkyMid[k]) * colorLerp;
+                    currentSkyHorizon[k] += (targetPalette.skyHorizon[k] - currentSkyHorizon[k]) * colorLerp;
+                }
             }
 
+            hasActiveClicks = false;
             for (let i = 0; i < MAX_CLICKS; i++) {
                 const c = clicks[i];
                 if (c.active) {
@@ -886,6 +957,8 @@ export const CloudSeaEffect: React.FC<CloudSeaEffectProps> = ({
                     if (c.age >= CLICK_LIFETIME) {
                         c.active = false;
                         c.strength = 0;
+                    } else {
+                        hasActiveClicks = true;
                     }
                 }
                 const base = i * 4;
@@ -895,25 +968,30 @@ export const CloudSeaEffect: React.FC<CloudSeaEffectProps> = ({
                 clickUniformData[base + 3] = c.active ? c.strength : 0;
             }
 
+            const timeBreath =
+                Math.sin(simTime * 0.042 + seedOffsetX) * 0.11 +
+                Math.sin(simTime * 0.019 + seedOffsetZ) * 0.07;
+            const camX = seedOffsetX + Math.sin(simTime * 0.016 + seedOffsetZ) * 16.0;
+            const camZ = seedOffsetZ + simTime * 0.48;
+
             // --- Pass 1: 半分辨率真 3D 体积云海光线步进 -> FBO A ---
             gl.bindFramebuffer(gl.FRAMEBUFFER, fboA.fbo);
             gl.viewport(0, 0, fboW, fboH);
-            gl.disable(gl.BLEND);
-            gl.clearColor(0, 0, 0, 0);
-            gl.clear(gl.COLOR_BUFFER_BIT);
 
             gl.useProgram(volProg);
-            bindFullscreenQuad(volPosLoc);
             gl.activeTexture(gl.TEXTURE0);
             gl.bindTexture(gl.TEXTURE_2D, noiseTex);
             gl.uniform2f(volLoc.res, fboW, fboH);
-            gl.uniform1f(volLoc.time, simTime);
-            gl.uniform2f(volLoc.seedOffset, seedOffsetX, seedOffsetZ);
+            gl.uniform1f(volLoc.timeBreath, timeBreath);
+            gl.uniform3f(volLoc.camPos, camX, 5.05, camZ);
             gl.uniform3fv(volLoc.sunColor, currentSun);
             gl.uniform3fv(volLoc.skyAmbColor, currentSkyAmb);
             gl.uniform3fv(volLoc.deepColor, currentDeep);
             gl.uniform3fv(volLoc.hazeColor, currentHaze);
-            gl.uniform4fv(volLoc.clicks, clickUniformData);
+            gl.uniform1f(volLoc.hasClicks, hasActiveClicks ? 1.0 : 0.0);
+            if (hasActiveClicks) {
+                gl.uniform4fv(volLoc.clicks, clickUniformData);
+            }
             gl.drawArrays(gl.TRIANGLES, 0, 6);
 
             // 柔和光学柔焦步长：抚平 Bayer 静态抖动网格，同时保留自然积云起伏细节
@@ -922,12 +1000,8 @@ export const CloudSeaEffect: React.FC<CloudSeaEffectProps> = ({
             // --- Pass 2: 水平高斯光学柔焦 (FBO A -> FBO B) ---
             gl.bindFramebuffer(gl.FRAMEBUFFER, fboB.fbo);
             gl.viewport(0, 0, fboW, fboH);
-            gl.clearColor(0, 0, 0, 0);
-            gl.clear(gl.COLOR_BUFFER_BIT);
 
             gl.useProgram(blurHProg);
-            bindFullscreenQuad(blurHPosLoc);
-            gl.activeTexture(gl.TEXTURE0);
             gl.bindTexture(gl.TEXTURE_2D, fboA.tex);
             gl.uniform2f(blurHLoc.step, blurSpread / fboW, 0);
             gl.drawArrays(gl.TRIANGLES, 0, 6);
@@ -935,12 +1009,11 @@ export const CloudSeaEffect: React.FC<CloudSeaEffectProps> = ({
             // --- Pass 3: 垂直高斯光学柔焦 + 底部雪白提亮 + 全分辨率静态微粒 ---
             gl.bindFramebuffer(gl.FRAMEBUFFER, null);
             gl.viewport(0, 0, canvas.width, canvas.height);
-            gl.clearColor(0, 0, 0, 0);
-            gl.clear(gl.COLOR_BUFFER_BIT);
+            if (targetPalette.drawSky < 0.5) {
+                gl.clear(gl.COLOR_BUFFER_BIT);
+            }
 
             gl.useProgram(compositeProg);
-            bindFullscreenQuad(compPosLoc);
-            gl.activeTexture(gl.TEXTURE0);
             gl.bindTexture(gl.TEXTURE_2D, fboB.tex);
             gl.uniform2f(compLoc.step, 0, blurSpread / fboH);
             gl.uniform3fv(compLoc.bottomColor, currentBottom);
@@ -962,25 +1035,40 @@ export const CloudSeaEffect: React.FC<CloudSeaEffectProps> = ({
                     cancelAnimationFrame(rafId);
                     rafId = null;
                 }
-            } else if (rafId === null) {
-                lastTime = performance.now();
+            } else if (rafId === null && !isContextLost) {
+                lastRenderTime = performance.now();
                 rafId = requestAnimationFrame(renderFrame);
             }
         };
 
-        window.addEventListener('resize', resize);
+        const handleContextLost = (e: Event) => {
+            e.preventDefault();
+            isContextLost = true;
+            if (rafId !== null) {
+                cancelAnimationFrame(rafId);
+                rafId = null;
+            }
+        };
+
+        window.addEventListener('resize', handleResize);
         window.addEventListener('pointerdown', handlePointerDown);
         window.addEventListener('pointerup', handlePointerUp);
+        window.addEventListener('pointercancel', resetPointerDown);
+        window.addEventListener('blur', resetPointerDown);
         document.addEventListener('visibilitychange', handleVisibilityChange);
+        canvas.addEventListener('webglcontextlost', handleContextLost);
 
         renderFrame(performance.now());
 
         return () => {
             if (rafId !== null) cancelAnimationFrame(rafId);
-            window.removeEventListener('resize', resize);
+            window.removeEventListener('resize', handleResize);
             window.removeEventListener('pointerdown', handlePointerDown);
             window.removeEventListener('pointerup', handlePointerUp);
+            window.removeEventListener('pointercancel', resetPointerDown);
+            window.removeEventListener('blur', resetPointerDown);
             document.removeEventListener('visibilitychange', handleVisibilityChange);
+            canvas.removeEventListener('webglcontextlost', handleContextLost);
 
             gl.deleteFramebuffer(fboA.fbo);
             gl.deleteTexture(fboA.tex);
@@ -1003,4 +1091,5 @@ export const CloudSeaEffect: React.FC<CloudSeaEffectProps> = ({
             aria-hidden="true"
         />
     );
-};
+});
+CloudSeaEffect.displayName = 'CloudSeaEffect';

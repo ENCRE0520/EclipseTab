@@ -7,6 +7,7 @@ import { useSpaces } from '@/features/spaces/context/SpacesContext';
 import { isPointInRect } from '@/shared/utils/dragMath';
 import { DOCK_DRAG_BUFFER } from '@/shared/constants/layout';
 import { useThemeData } from '@/features/theme/context/ThemeContext';
+import { openSafeUrl } from '@/shared/utils/url';
 
 // ============================================================================
 // 数据层 Context (低频变化)
@@ -86,6 +87,8 @@ export const DockProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const [folderAnchor, setFolderAnchor] = useState<DOMRect | null>(null);
     const [draggingItem, setDraggingItemState] = useState<DockItem | null>(null);
     const [dragTarget, setDragTarget] = useState<'dock' | 'folder' | null>(null);
+    const dockItemsRef = React.useRef(dockItems);
+    dockItemsRef.current = dockItems;
     const draggingItemRef = React.useRef<DockItem | null>(null);
     const folderHitAreaRef = React.useRef<{ element: Element; rect: DOMRect } | null>(null);
 
@@ -94,8 +97,8 @@ export const DockProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const folder = document.querySelector('[data-folder-view="true"]');
         folderHitAreaRef.current = item && folder ? { element: folder, rect: folder.getBoundingClientRect() } : null;
         setDraggingItemState(item);
-        setDragTarget(item ? (dockItems.some(candidate => candidate.id === item.id) ? 'dock' : 'folder') : null);
-    }, [dockItems]);
+        setDragTarget(item ? (dockItemsRef.current.some(candidate => candidate.id === item.id) ? 'dock' : 'folder') : null);
+    }, []);
 
     // Both containers use this decision. Retain the original folder bounds while
     // its size animates, so the surface cannot move out from under the pointer.
@@ -386,6 +389,15 @@ export const DockProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }, [setDockItems]);
 
     const handleFolderItemDelete = useCallback((folderId: string, item: DockItem) => {
+        // 在 updater 之外判断是否会解散文件夹，避免 StrictMode 副作用嵌套
+        const currentFolder = dockItemsRef.current.find(i => i.id === folderId);
+        const remainingCount = currentFolder?.type === 'folder' && currentFolder.items
+            ? currentFolder.items.filter(i => i.id !== item.id).length
+            : -1;
+        if (remainingCount >= 0 && remainingCount <= 1 && openFolderIdRef.current === folderId) {
+            setOpenFolderIdState(null);
+        }
+
         setDockItems(prev => {
             const folder = prev.find((i) => i.id === folderId);
             if (folder && folder.type === 'folder' && folder.items) {
@@ -403,12 +415,6 @@ export const DockProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 });
 
                 newDockItems = checkAndDissolveFolderIfNeeded(folderId, newDockItems);
-
-                const dissolvedFolder = newDockItems.find(i => i.id === folderId);
-                if (!dissolvedFolder || dissolvedFolder.type !== 'folder') {
-                    setOpenFolderIdState(null);
-                }
-
                 return newDockItems;
             }
             return prev;
@@ -417,6 +423,15 @@ export const DockProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const handleDragFromFolder = useCallback((item: DockItem, mousePosition: { x: number; y: number }) => {
         if (!openFolderId) return;
+
+        // 在 updater 之外判断是否会解散文件夹，避免 StrictMode 副作用嵌套
+        const currentFolder = dockItemsRef.current.find(i => i.id === openFolderId);
+        if (currentFolder?.type === 'folder' && currentFolder.items) {
+            const remainingCount = currentFolder.items.filter(i => i.id !== item.id).length;
+            if (remainingCount <= 1) {
+                setOpenFolderIdState(null);
+            }
+        }
 
         setDockItems(prev => {
             const folder = prev.find(i => i.id === openFolderId);
@@ -437,11 +452,6 @@ export const DockProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
             const updatedDockItems = checkAndDissolveFolderIfNeeded(openFolderId, newDockItems);
 
-            const folderAfter = updatedDockItems.find(i => i.id === openFolderId);
-            if (!folderAfter || folderAfter.type !== 'folder') {
-                setOpenFolderIdState(null);
-            }
-
             const dockElement = document.querySelector('[data-dock-container="true"]');
             if (!dockElement) {
                 const finalItems = [...updatedDockItems];
@@ -459,7 +469,8 @@ export const DockProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 const element = dockItemElements[i] as HTMLElement;
                 const transform = getComputedStyle(element).transform;
                 const translation = transform === 'none' ? 0 : new DOMMatrix(transform).m41;
-                const centerX = rect.left - translation * (rect.width / element.offsetWidth) + rect.width / 2;
+                const scaleRatio = element.offsetWidth > 0 ? rect.width / element.offsetWidth : 1;
+                const centerX = rect.left - translation * scaleRatio + rect.width / 2;
 
                 if (mousePosition.x < centerX) {
                     insertIndex = i;
@@ -499,7 +510,7 @@ export const DockProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }, [openFolderId, setDockItems]);
 
     const handleDropOnFolder = useCallback((dragItem: DockItem, targetFolder: DockItem) => {
-        if (targetFolder.type !== 'folder') return;
+        if (targetFolder.type !== 'folder' || dragItem.id === targetFolder.id) return;
 
         let itemsToAdd: DockItem[] = [];
         if (dragItem.type === 'folder' && dragItem.items) {
@@ -653,7 +664,7 @@ export const useDock = (): DockContextType => {
             uiContext.setOpenFolderId(item.id);
             uiContext.setFolderAnchor(rect ?? null);
         } else if (item.url) {
-            window.open(item.url, openInNewTab ? '_blank' : '_self');
+            openSafeUrl(item.url, openInNewTab);
         }
     }, [uiContext, openInNewTab]);
 
@@ -668,12 +679,12 @@ export const useDock = (): DockContextType => {
         [dataContext.dockItems, uiContext.openFolderId]
     );
 
-    return {
+    return useMemo(() => ({
         ...dataContext,
         ...uiContext,
         ...dragContext,
         handleItemClick,
         handleHoverOpenFolder,
         openFolder,
-    };
+    }), [dataContext, uiContext, dragContext, handleItemClick, handleHoverOpenFolder, openFolder]);
 };

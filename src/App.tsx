@@ -2,6 +2,8 @@ import { useState, useMemo, useCallback, lazy, Suspense, useEffect, useRef } fro
 import { DockItem } from './shared/types';
 import { SEARCH_ENGINES } from './features/search/constants/searchEngines';
 import { useDockData, useDockUI, useDockDrag } from './features/dock/context/DockContext';
+import { useThemeData } from './features/theme/context/ThemeContext';
+import { openSafeUrl } from './shared/utils/url';
 import { DockLayoutContainer } from './features/dock/components/DockLayoutContainer';
 import { Editor } from './features/editor/components/Editor/Editor';
 import { Settings } from './features/settings/components/Settings/Settings';
@@ -48,6 +50,7 @@ function App() {
 
   // 拖拽层 (高频变化) - 仅在拖拽状态变化时重渲染
   const { draggingItem, setDraggingItem } = useDockDrag();
+  const { openInNewTab } = useThemeData();
 
   // 计算派生状态
   const openFolder = useMemo(
@@ -116,6 +119,16 @@ function App() {
   }, []);
 
   useEffect(() => {
+    let settingsRect: DOMRect | null = null;
+    let editorRect: DOMRect | null = null;
+
+    const updateZoneRects = () => {
+      settingsRect = settingsAreaRef.current?.getBoundingClientRect() ?? null;
+      editorRect = editorAreaRef.current?.getBoundingClientRect() ?? null;
+    };
+
+    updateZoneRects();
+
     const handleMouseMove = (e: MouseEvent) => {
       // 取消上一帧的待处理更新
       if (rafId.current) {
@@ -123,23 +136,19 @@ function App() {
       }
 
       rafId.current = requestAnimationFrame(() => {
-        // 检查设置区域 (左上角)
-        if (settingsAreaRef.current) {
-          const rect = settingsAreaRef.current.getBoundingClientRect();
-          const inSettingsZone = e.clientX >= rect.left && e.clientX <= rect.right &&
-            e.clientY >= rect.top && e.clientY <= rect.bottom;
-          // 仅在状态变化时更新
+        // 检查设置区域 (左上角) - 使用缓存矩形避免每帧强制重排
+        if (settingsRect) {
+          const inSettingsZone = e.clientX >= settingsRect.left && e.clientX <= settingsRect.right &&
+            e.clientY >= settingsRect.top && e.clientY <= settingsRect.bottom;
           if (inSettingsZone !== lastSettingsState.current) {
             lastSettingsState.current = inSettingsZone;
             setShowSettings(inSettingsZone);
           }
         }
         // 检查编辑器区域 (右上角)
-        if (editorAreaRef.current) {
-          const rect = editorAreaRef.current.getBoundingClientRect();
-          const inEditorZone = e.clientX >= rect.left && e.clientX <= rect.right &&
-            e.clientY >= rect.top && e.clientY <= rect.bottom;
-          // 仅在状态变化时更新
+        if (editorRect) {
+          const inEditorZone = e.clientX >= editorRect.left && e.clientX <= editorRect.right &&
+            e.clientY >= editorRect.top && e.clientY <= editorRect.bottom;
           if (inEditorZone !== lastEditorState.current) {
             lastEditorState.current = inEditorZone;
             setShowEditor(inEditorZone);
@@ -148,16 +157,16 @@ function App() {
       });
     };
 
-    document.addEventListener('mousemove', handleMouseMove);
+    document.addEventListener('mousemove', handleMouseMove, { passive: true });
+    window.addEventListener('resize', updateZoneRects, { passive: true });
     return () => {
       document.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('resize', updateZoneRects);
       if (rafId.current) {
         cancelAnimationFrame(rafId.current);
       }
     };
   }, []);
-
-
 
   const handleItemEdit = useCallback((item: DockItem, rect?: DOMRect) => {
     setEditingItem(item);
@@ -165,9 +174,20 @@ function App() {
     setIsAddEditModalOpen(true);
   }, []);
 
-  const handleItemAdd = useCallback(() => {
+  const handleItemAdd = useCallback((rect?: DOMRect | null) => {
+    setAddIconAnchor(rect ?? null);
     setEditingItem(null);
     setIsAddEditModalOpen(true);
+  }, []);
+
+  const handleOpenSettings = useCallback(() => {
+    setSettingsInitialSection('appearance');
+    setIsSettingsModalOpen(true);
+  }, []);
+
+  const handleSearchEngineClick = useCallback((rect: DOMRect) => {
+    setSearchEngineAnchor(rect);
+    setIsSearchEngineModalOpen(true);
   }, []);
 
   const handleModalSave = useCallback((data: Partial<DockItem>) => {
@@ -177,9 +197,9 @@ function App() {
 
   const handleFolderItemClick = useCallback((item: DockItem) => {
     if (item.url) {
-      window.open(item.url, '_blank'); // Temporary fallback, should be handled by DockLayoutContainer or openInNewTab value passed down
+      openSafeUrl(item.url, openInNewTab);
     }
-  }, []);
+  }, [openInNewTab]);
 
   const handleFolderItemEdit = useCallback((item: DockItem, rect?: DOMRect) => {
     handleItemEdit(item, rect);
@@ -251,20 +271,11 @@ function App() {
         </defs>
       </svg>
       <Background />
-      <ZenShelf onOpenSettings={() => {
-        setSettingsInitialSection('appearance');
-        setIsSettingsModalOpen(true);
-      }} />
+      <ZenShelf onOpenSettings={handleOpenSettings} />
       <DockLayoutContainer
-        onSearchEngineClick={(rect) => {
-          setSearchEngineAnchor(rect);
-          setIsSearchEngineModalOpen(true);
-        }}
+        onSearchEngineClick={handleSearchEngineClick}
         onItemEdit={handleItemEdit}
-        onItemAdd={(rect) => {
-          setAddIconAnchor(rect ?? null);
-          handleItemAdd();
-        }}
+        onItemAdd={handleItemAdd}
       />
       {/* 左上角触发热点：悬停显示设置按钮 */}
       <div

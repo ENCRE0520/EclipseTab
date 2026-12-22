@@ -46,6 +46,7 @@ interface ThemeDataContextType {
     dockPosition: DockPosition;
     iconSize: IconSize;
     openInNewTab: boolean;
+    compressPastedImages: boolean;
 }
 
 const ThemeDataContext = createContext<ThemeDataContextType | undefined>(undefined);
@@ -67,6 +68,7 @@ interface ThemeActionsContextType {
     setDockPosition: (position: DockPosition) => void;
     setIconSize: (size: IconSize) => void;
     setOpenInNewTab: (openInNewTab: boolean) => void;
+    setCompressPastedImages: (compress: boolean) => void;
 }
 
 const ThemeActionsContext = createContext<ThemeActionsContextType | undefined>(undefined);
@@ -121,16 +123,39 @@ const getImageLuminance = (url: string, type: 'image' | 'video'): Promise<number
 
         if (type === 'video') {
             const video = document.createElement('video');
+            let settled = false;
+            const releaseVideo = () => {
+                video.pause();
+                video.removeAttribute('src');
+                video.load();
+            };
+            const finish = (cb: () => void) => {
+                if (settled) return;
+                settled = true;
+                window.clearTimeout(timeoutId);
+                cb();
+                releaseVideo();
+            };
+            const timeoutId = window.setTimeout(() => finish(() => resolve(1)), 8000);
             video.muted = true;
             video.playsInline = true;
+            video.preload = 'metadata';
             video.src = url;
-            video.addEventListener('loadeddata', () => sample(video), { once: true });
-            video.addEventListener('error', () => resolve(1), { once: true });
+            video.addEventListener('loadeddata', () => finish(() => sample(video)), { once: true });
+            video.addEventListener('error', () => finish(() => resolve(1)), { once: true });
             video.load();
         } else {
             const image = new Image();
-            image.addEventListener('load', () => sample(image), { once: true });
-            image.addEventListener('error', () => resolve(1), { once: true });
+            let settled = false;
+            const finish = (cb: () => void) => {
+                if (settled) return;
+                settled = true;
+                window.clearTimeout(timeoutId);
+                cb();
+            };
+            const timeoutId = window.setTimeout(() => finish(() => resolve(1)), 8000);
+            image.addEventListener('load', () => finish(() => sample(image)), { once: true });
+            image.addEventListener('error', () => finish(() => resolve(1)), { once: true });
             image.src = url;
         }
     });
@@ -249,6 +274,10 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return storage.getOpenInNewTab();
     });
 
+    const [compressPastedImages, setCompressPastedImagesState] = useState<boolean>(() => {
+        return storage.getCompressPastedImages();
+    });
+
     // 计算主题：如果启用了 followSystem，则使用系统主题
     const theme = followSystem ? systemTheme : manualTheme;
     const isDefaultTheme = manualTheme === 'default' && !followSystem;
@@ -363,16 +392,19 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         });
     }, [wallpaperId, createWallpaperUrl]);
 
-    // 更新手动主题
+    // 更新手动主题（不依赖 followSystem，保证 ThemeActionsContext 稳定不重建）
     const setTheme = useCallback((newTheme: Theme) => {
         setManualTheme(newTheme);
         storage.saveTheme(newTheme);
         // 手动设置主题时，禁用跟随系统
-        if (followSystem) {
-            setFollowSystemState(false);
-            storage.saveFollowSystem(false);
-        }
-    }, [followSystem]);
+        setFollowSystemState(prev => {
+            if (prev) {
+                storage.saveFollowSystem(false);
+                return false;
+            }
+            return prev;
+        });
+    }, []);
 
     // 更新跟随系统设置
     const setFollowSystem = useCallback((follow: boolean) => {
@@ -479,6 +511,12 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const setOpenInNewTab = useCallback((open: boolean) => {
         setOpenInNewTabState(open);
         storage.saveOpenInNewTab(open);
+    }, []);
+
+    // 更新粘贴图片是否压缩
+    const setCompressPastedImages = useCallback((compress: boolean) => {
+        setCompressPastedImagesState(compress);
+        storage.saveCompressPastedImages(compress);
     }, []);
 
     const hasAppliedInitialThemeRef = useRef(false);
@@ -664,7 +702,8 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         dockPosition,
         iconSize,
         openInNewTab,
-    }), [theme, followSystem, wallpaper, wallpaperType, gradientId, solidId, skyTimeMode, dynamicDefaultGradient, isUsingDynamicDefaultGradient, texture, glassEffect, showCloudSky, showCloudSea, wallpaperId, backgroundValue, backgroundBaseValue, backgroundTextureValue, backgroundTextureTileSize, backgroundGlobeColor, backgroundBlendMode, dockPosition, iconSize, openInNewTab]);
+        compressPastedImages,
+    }), [theme, followSystem, wallpaper, wallpaperType, gradientId, solidId, skyTimeMode, dynamicDefaultGradient, isUsingDynamicDefaultGradient, texture, glassEffect, showCloudSky, showCloudSea, wallpaperId, backgroundValue, backgroundBaseValue, backgroundTextureValue, backgroundTextureTileSize, backgroundGlobeColor, backgroundBlendMode, dockPosition, iconSize, openInNewTab, compressPastedImages]);
 
     const actionsValue: ThemeActionsContextType = useMemo(() => ({
         setTheme,
@@ -680,7 +719,8 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setDockPosition,
         setIconSize,
         setOpenInNewTab,
-    }), [setTheme, setFollowSystem, setWallpaper, uploadWallpaper, setGradientId, setSolidId, setSkyTimeMode, setTexture, setGlassEffect, setWallpaperId, setDockPosition, setIconSize, setOpenInNewTab]);
+        setCompressPastedImages,
+    }), [setTheme, setFollowSystem, setWallpaper, uploadWallpaper, setGradientId, setSolidId, setSkyTimeMode, setTexture, setGlassEffect, setWallpaperId, setDockPosition, setIconSize, setOpenInNewTab, setCompressPastedImages]);
 
     return (
         <ThemeDataContext.Provider value={dataValue}>
@@ -728,5 +768,5 @@ export const useThemeActions = (): ThemeActionsContextType => {
 export const useTheme = (): ThemeContextType => {
     const data = useThemeData();
     const actions = useThemeActions();
-    return { ...data, ...actions };
+    return useMemo(() => ({ ...data, ...actions }), [data, actions]);
 };

@@ -40,6 +40,7 @@ interface AppConfig {
   solidGradient: string | null;
   skyTimeMode: string;
   openInNewTab: boolean;
+  compressPastedImages: boolean;
 }
 
 const DEFAULT_CONFIG: AppConfig = {
@@ -53,14 +54,15 @@ const DEFAULT_CONFIG: AppConfig = {
   solidGradient: null,
   skyTimeMode: 'auto',
   openInNewTab: true,
+  compressPastedImages: true,
 };
 
 // ============================================================================
-// 性能优化: 内存缓存层，避免重复 JSON.parse
+// 性能优化: 内存缓存层（由本地写入与跨标签页 storage 事件精确失效，避免每次读取触发同步 localStorage IPC）
 // ============================================================================
 interface CacheEntry<T> {
   data: T;
-  raw: string; // 用于检测 localStorage 是否被外部修改
+  raw: string;
 }
 
 const memoryCache = {
@@ -70,20 +72,20 @@ const memoryCache = {
   config: null as CacheEntry<AppConfig> | null,
 };
 
-/**
- * 从缓存获取数据，如果 localStorage 数据未变则返回缓存
- */
-function getCached<T>(key: string, cache: CacheEntry<T> | null): T | null {
-  if (!cache) return null;
-  try {
-    const currentRaw = localStorage.getItem(key);
-    if (currentRaw === cache.raw) {
-      return cache.data;
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('storage', (event: StorageEvent) => {
+    if (event.key === null) {
+      memoryCache.spaces = null;
+      memoryCache.stickers = null;
+      memoryCache.deletedStickers = null;
+      memoryCache.config = null;
+      return;
     }
-  } catch {
-    // ignore
-  }
-  return null;
+    if (event.key === STORAGE_KEYS.CONFIG) memoryCache.config = null;
+    else if (event.key === STORAGE_KEYS.SPACES) memoryCache.spaces = null;
+    else if (event.key === STORAGE_KEYS.STICKERS) memoryCache.stickers = null;
+    else if (event.key === STORAGE_KEYS.DELETED_STICKERS) memoryCache.deletedStickers = null;
+  });
 }
 
 export const storage = {
@@ -93,14 +95,14 @@ export const storage = {
 
   getConfig(): AppConfig {
     try {
-      // Check memory cache
-      const cached = getCached(STORAGE_KEYS.CONFIG, memoryCache.config);
-      if (cached) return cached;
+      if (memoryCache.config) return memoryCache.config.data;
 
       const json = localStorage.getItem(STORAGE_KEYS.CONFIG);
       if (json) {
         const parsed = JSON.parse(json);
-        const config = { ...DEFAULT_CONFIG, ...parsed };
+        const config = parsed && typeof parsed === 'object'
+          ? { ...DEFAULT_CONFIG, ...parsed }
+          : { ...DEFAULT_CONFIG };
         memoryCache.config = { data: config, raw: json };
         return config;
       }
@@ -143,6 +145,7 @@ export const storage = {
   saveConfig(config: AppConfig): void {
     try {
       const json = JSON.stringify(config);
+      if (memoryCache.config?.raw === json) return;
       localStorage.setItem(STORAGE_KEYS.CONFIG, json);
       memoryCache.config = { data: config, raw: json };
     } catch (error) {
@@ -240,6 +243,14 @@ export const storage = {
     this.updateConfig({ openInNewTab });
   },
 
+  getCompressPastedImages(): boolean {
+    return this.getConfig().compressPastedImages;
+  },
+
+  saveCompressPastedImages(compressPastedImages: boolean): void {
+    this.updateConfig({ compressPastedImages });
+  },
+
   // ==========================================================================
   // Large Data / Independent Storage
   // ==========================================================================
@@ -320,15 +331,18 @@ export const storage = {
 
   getSpaces(): SpacesState {
     try {
-      const cached = getCached(STORAGE_KEYS.SPACES, memoryCache.spaces);
-      if (cached) return cached;
+      if (memoryCache.spaces) return memoryCache.spaces.data;
 
       const spacesJson = localStorage.getItem(STORAGE_KEYS.SPACES);
       if (spacesJson) {
         const parsed = JSON.parse(spacesJson);
-        if (parsed && parsed.spaces && parsed.spaces.length > 0) {
-          memoryCache.spaces = { data: parsed, raw: spacesJson };
-          return parsed;
+        if (parsed && Array.isArray(parsed.spaces) && parsed.spaces.length > 0) {
+          const hasActive = parsed.spaces.some((s: { id?: string }) => s?.id === parsed.activeSpaceId);
+          const normalized: SpacesState = hasActive
+            ? parsed
+            : { ...parsed, activeSpaceId: parsed.spaces[0].id };
+          memoryCache.spaces = { data: normalized, raw: spacesJson };
+          return normalized;
         }
       }
 
@@ -345,15 +359,15 @@ export const storage = {
       return defaultState;
     } catch (error) {
       console.error('Failed to get spaces:', error);
-      const fallbackState = createDefaultSpacesState();
-      this.saveSpaces(fallbackState);
-      return fallbackState;
+      // 读取或解析异常时不覆盖 localStorage，防止破坏可能可恢复的用户数据
+      return createDefaultSpacesState();
     }
   },
 
   saveSpaces(state: SpacesState): void {
     try {
       const json = JSON.stringify(state);
+      if (memoryCache.spaces?.raw === json) return;
       localStorage.setItem(STORAGE_KEYS.SPACES, json);
       memoryCache.spaces = { data: state, raw: json };
     } catch (error) {
@@ -376,14 +390,15 @@ export const storage = {
 
   getStickers(): Sticker[] {
     try {
-      const cached = getCached(STORAGE_KEYS.STICKERS, memoryCache.stickers);
-      if (cached) return cached;
+      if (memoryCache.stickers) return memoryCache.stickers.data;
 
       const stickersJson = localStorage.getItem(STORAGE_KEYS.STICKERS);
       if (stickersJson) {
         const parsed = JSON.parse(stickersJson);
-        memoryCache.stickers = { data: parsed, raw: stickersJson };
-        return parsed;
+        if (Array.isArray(parsed)) {
+          memoryCache.stickers = { data: parsed, raw: stickersJson };
+          return parsed;
+        }
       }
       return [];
     } catch (error) {
@@ -395,6 +410,7 @@ export const storage = {
   saveStickers(stickers: Sticker[]): void {
     try {
       const json = JSON.stringify(stickers);
+      if (memoryCache.stickers?.raw === json) return;
       localStorage.setItem(STORAGE_KEYS.STICKERS, json);
       memoryCache.stickers = { data: stickers, raw: json };
     } catch (error) {
@@ -404,14 +420,15 @@ export const storage = {
 
   getDeletedStickers(): Sticker[] {
     try {
-      const cached = getCached(STORAGE_KEYS.DELETED_STICKERS, memoryCache.deletedStickers);
-      if (cached) return cached;
+      if (memoryCache.deletedStickers) return memoryCache.deletedStickers.data;
 
       const deletedStickersJson = localStorage.getItem(STORAGE_KEYS.DELETED_STICKERS);
       if (deletedStickersJson) {
         const parsed = JSON.parse(deletedStickersJson);
-        memoryCache.deletedStickers = { data: parsed, raw: deletedStickersJson };
-        return parsed;
+        if (Array.isArray(parsed)) {
+          memoryCache.deletedStickers = { data: parsed, raw: deletedStickersJson };
+          return parsed;
+        }
       }
       return [];
     } catch (error) {
@@ -423,6 +440,7 @@ export const storage = {
   saveDeletedStickers(stickers: Sticker[]): void {
     try {
       const json = JSON.stringify(stickers);
+      if (memoryCache.deletedStickers?.raw === json) return;
       localStorage.setItem(STORAGE_KEYS.DELETED_STICKERS, json);
       memoryCache.deletedStickers = { data: stickers, raw: json };
     } catch (error) {

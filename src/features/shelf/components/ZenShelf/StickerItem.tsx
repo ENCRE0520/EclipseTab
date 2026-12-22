@@ -3,8 +3,10 @@ import { flushSync } from 'react-dom';
 import { Sticker, IMAGE_MAX_WIDTH } from '@/shared/types';
 import { FloatingToolbar } from './FloatingToolbar';
 import { useThemeData } from '@/features/theme/context/ThemeContext';
+import { beginUiInteraction } from '@/features/theme/utils/bgPerfMode';
 import { db } from '@/shared/utils/db';
 import { hasMarkdownLinks, splitTextWithLinks } from '@/shared/utils/markdownLinks';
+import { openSafeUrl } from '@/shared/utils/url';
 import checkIcon from '@/assets/icons/for-checkbox.svg';
 import styles from './ZenShelf.module.css';
 import { ResizeHandle } from './ResizeHandle';
@@ -74,6 +76,7 @@ interface StickerItemProps {
     onDragStart?: () => void;
     onDragEnd?: () => void;
     onToggleCheckbox?: () => void;
+    onContentSizeReady?: () => void;
 }
 
 const StickerItemComponent: React.FC<StickerItemProps> = ({
@@ -97,13 +100,13 @@ const StickerItemComponent: React.FC<StickerItemProps> = ({
     onDragStart,
     onDragEnd,
     onToggleCheckbox,
+    onContentSizeReady,
 }) => {
     const { theme, openInNewTab } = useThemeData();
     const elementRef = useRef<HTMLDivElement>(null);
     const [isDragging, setIsDragging] = useState(false);
     const [isResizing, setIsResizing] = useState(false);
     const [resizePreviewScale, setResizePreviewScale] = useState<number | null>(null);
-    const [isBouncing, setIsBouncing] = useState(false);
     const [isDropDeleting, setIsDropDeleting] = useState(false);
     const [stickerRect, setStickerRect] = useState<DOMRect | null>(null);
     const dragStartRef = useRef<{ x: number; y: number; stickerX: number; stickerY: number } | null>(null);
@@ -119,8 +122,11 @@ const StickerItemComponent: React.FC<StickerItemProps> = ({
     useEffect(() => {
         if (sticker.type !== 'image') return;
 
+        setIsSvgImage(false);
+
         // 如果 content 是 base64 数据（旧格式兼容），直接使用
         if (sticker.content.startsWith('data:')) {
+            setIsSvgImage(sticker.content.startsWith('data:image/svg+xml'));
             setResolvedImageUrl(sticker.content);
             return;
         }
@@ -131,9 +137,7 @@ const StickerItemComponent: React.FC<StickerItemProps> = ({
         db.getStickerImage(sticker.content).then(item => {
             if (cancelled) return;
             if (item) {
-                if (item.data.type === 'image/svg+xml') {
-                    setIsSvgImage(true);
-                }
+                setIsSvgImage(item.data.type === 'image/svg+xml');
                 url = URL.createObjectURL(item.data);
                 setResolvedImageUrl(url);
             }
@@ -153,7 +157,9 @@ const StickerItemComponent: React.FC<StickerItemProps> = ({
     });
     const isDraggingRef = useRef(false);
     const rafRef = useRef<number>();
-    const cleaningTimerRef = useRef<NodeJS.Timeout>();
+    const cleaningTimerRef = useRef<ReturnType<typeof setTimeout>>();
+    const bounceAnimRef = useRef<Animation | null>(null);
+    const deleteTimerRef = useRef<ReturnType<typeof setTimeout>>();
 
     // 选中时更新矩形
     useEffect(() => {
@@ -203,7 +209,7 @@ const StickerItemComponent: React.FC<StickerItemProps> = ({
             return;
         }
 
-        if (e.shiftKey && sticker.type === 'text') {
+        if (e.shiftKey) {
             onToggleBatchSelect?.();
             e.preventDefault();
             e.stopPropagation();
@@ -223,6 +229,12 @@ const StickerItemComponent: React.FC<StickerItemProps> = ({
             e.preventDefault();
             e.stopPropagation();
             return;
+        }
+
+        // 若上一次边缘回弹尚未结束，立即取消以免干扰新一轮拖拽
+        if (bounceAnimRef.current) {
+            bounceAnimRef.current.cancel();
+            bounceAnimRef.current = null;
         }
 
         // 开始拖拽
@@ -258,6 +270,16 @@ const StickerItemComponent: React.FC<StickerItemProps> = ({
 
         let positionRafId: number | null = null;
         let pendingPosition: { x: number; y: number } | null = null;
+        let pendingDeltaPx = { dx: 0, dy: 0 };
+        let pendingPointer = { x: 0, y: 0 };
+        let recycleBinEl: HTMLElement | null = document.getElementById('sticker-recycle-bin');
+
+        const getRecycleBin = () => {
+            if (!recycleBinEl || !recycleBinEl.isConnected) {
+                recycleBinEl = document.getElementById('sticker-recycle-bin');
+            }
+            return recycleBinEl;
+        };
 
         const handleMouseMove = (e: MouseEvent) => {
             if (!dragStartRef.current) return;
@@ -285,21 +307,13 @@ const StickerItemComponent: React.FC<StickerItemProps> = ({
 
             // RAF 节流 - 保存待处理的位置更新
             // 将屏幕像素位移转换为原始坐标系
+            pendingDeltaPx = { dx, dy };
+            pendingPointer = { x: e.clientX, y: e.clientY };
             pendingPosition = {
                 x: dragStartRef.current.stickerX + dx / viewportScale,
                 y: dragStartRef.current.stickerY + dy / viewportScale,
             };
             onBatchPositionPreview?.(sticker.id, dx / viewportScale, dy / viewportScale);
-
-            if (positionRafId === null) {
-                positionRafId = requestAnimationFrame(() => {
-                    positionRafId = null;
-                    if (pendingPosition && elementRef.current) {
-                        elementRef.current.style.left = `${Math.round(pendingPosition.x * viewportScale)}px`;
-                        elementRef.current.style.top = `${Math.round(pendingPosition.y * viewportScale)}px`;
-                    }
-                });
-            }
 
             // 物理计算（立即执行，不影响物理动画流畅度）
             const moveDx = e.clientX - physicsRef.current.lastX;
@@ -311,47 +325,56 @@ const StickerItemComponent: React.FC<StickerItemProps> = ({
             let target = -moveDx * SENSITIVITY;
             target = Math.max(-MAX_ROTATION, Math.min(MAX_ROTATION, target));
             physicsRef.current.targetRotation = target;
-            // Check mouse position against Recycle Bin for visual feedback
-            const recycleBin = document.getElementById('sticker-recycle-bin');
-            if (recycleBin && pendingPosition) {
-                const binRect = recycleBin.getBoundingClientRect();
 
-                const isOverBin = e.clientX >= binRect.left &&
-                    e.clientX <= binRect.right &&
-                    e.clientY >= binRect.top &&
-                    e.clientY <= binRect.bottom;
-
-                if (isOverBin) {
-                    recycleBin.classList.add(styles.dragOver);
-                    if (elementRef.current) {
-                        elementRef.current.classList.add(styles.deleting);
-                        elementRef.current.classList.remove(styles.returningFromDelete);
-                        if (cleaningTimerRef.current) clearTimeout(cleaningTimerRef.current);
+            if (positionRafId === null) {
+                positionRafId = requestAnimationFrame(() => {
+                    positionRafId = null;
+                    // 拖拽期间使用 GPU 合成的独立 translate 属性，避免每帧触发 left/top 布局重排与 SVG 描边重绘
+                    if (pendingPosition && elementRef.current) {
+                        elementRef.current.style.translate = `${Math.round(pendingDeltaPx.dx)}px ${Math.round(pendingDeltaPx.dy)}px`;
                     }
-                } else {
-                    // 如果之前是 deleting 状态，则添加返回动画 class
-                    if (elementRef.current && elementRef.current.classList.contains(styles.deleting)) {
-                        elementRef.current.classList.remove(styles.deleting);
-                        elementRef.current.classList.add(styles.returningFromDelete);
 
-                        if (cleaningTimerRef.current) clearTimeout(cleaningTimerRef.current);
-                        cleaningTimerRef.current = setTimeout(() => {
+                    // 将垃圾桶命中检测合帧至 rAF 内执行，彻底消除高频 mousemove 触发的强制同步回流
+                    const recycleBin = getRecycleBin();
+                    if (recycleBin && pendingPosition) {
+                        const binRect = recycleBin.getBoundingClientRect();
+                        const isOverBin = pendingPointer.x >= binRect.left &&
+                            pendingPointer.x <= binRect.right &&
+                            pendingPointer.y >= binRect.top &&
+                            pendingPointer.y <= binRect.bottom;
+
+                        if (isOverBin) {
+                            recycleBin.classList.add(styles.dragOver);
                             if (elementRef.current) {
+                                elementRef.current.classList.add(styles.deleting);
                                 elementRef.current.classList.remove(styles.returningFromDelete);
+                                if (cleaningTimerRef.current) clearTimeout(cleaningTimerRef.current);
                             }
-                        }, 300);
+                        } else {
+                            if (elementRef.current && elementRef.current.classList.contains(styles.deleting)) {
+                                elementRef.current.classList.remove(styles.deleting);
+                                elementRef.current.classList.add(styles.returningFromDelete);
+
+                                if (cleaningTimerRef.current) clearTimeout(cleaningTimerRef.current);
+                                cleaningTimerRef.current = setTimeout(() => {
+                                    if (elementRef.current) {
+                                        elementRef.current.classList.remove(styles.returningFromDelete);
+                                    }
+                                }, 300);
+                            }
+
+                            recycleBin.classList.remove(styles.dragOver);
+                        }
                     }
-
-                    recycleBin.classList.remove(styles.dragOver);
-                }
+                });
             }
-
         };
 
-        const handleMouseUp = (e: MouseEvent) => {
+        const finishDrag = (clientX?: number, clientY?: number) => {
             // 确保最终位置被更新
             if (positionRafId !== null) {
                 cancelAnimationFrame(positionRafId);
+                positionRafId = null;
             }
 
             // 获取贴纸元素边界以便进行重叠检测
@@ -365,13 +388,13 @@ const StickerItemComponent: React.FC<StickerItemProps> = ({
             }
 
             // 检查鼠标位置是否在垃圾桶内
-            const recycleBin = document.getElementById('sticker-recycle-bin');
-            if (recycleBin) {
+            const recycleBin = getRecycleBin();
+            if (recycleBin && clientX !== undefined && clientY !== undefined) {
                 const binRect = recycleBin.getBoundingClientRect();
-                const isOverBin = e.clientX >= binRect.left &&
-                    e.clientX <= binRect.right &&
-                    e.clientY >= binRect.top &&
-                    e.clientY <= binRect.bottom;
+                const isOverBin = clientX >= binRect.left &&
+                    clientX <= binRect.right &&
+                    clientY >= binRect.top &&
+                    clientY <= binRect.bottom;
 
                 if (isOverBin) {
                     // Stop physics animation immediately to freeze rotation
@@ -385,7 +408,8 @@ const StickerItemComponent: React.FC<StickerItemProps> = ({
                     onDragEnd?.();
 
                     // Actual delete after animation
-                    setTimeout(() => {
+                    if (deleteTimerRef.current) clearTimeout(deleteTimerRef.current);
+                    deleteTimerRef.current = setTimeout(() => {
                         if (isBatchSelected) {
                             onBatchDelete?.(sticker.id);
                         } else {
@@ -467,12 +491,6 @@ const StickerItemComponent: React.FC<StickerItemProps> = ({
                 }
             }
 
-
-
-
-            // 注意：左上角和右上角区域不再触发弹回效果
-            // 贴纸现在可以自由放置在这些区域
-
             // 确保贴纸保持在屏幕边界内
             // 将贴纸尺寸转换为原始坐标系以实现正确的边界计算
             const stickerWidthOriginal = stickerWidth / viewportScale;
@@ -506,23 +524,56 @@ const StickerItemComponent: React.FC<StickerItemProps> = ({
                 needsAdjustment = true;
             }
 
-
             finalX = clampedX;
             finalY = clampedY;
 
-            // 如果需要调整（由于 Dock/Searcher 重叠或边缘限制），则应用弹回动画
+            // 如果需要调整（由于 Dock/Searcher 重叠或边缘限制），直接落位至目标坐标，
+            // 并用 WAAPI 在 GPU 独立 translate 通道上从松手位置平滑回弹到 (0, 0)，
+            // 避免同帧切换 left/top 与 translate 时触发浏览器从拖拽前原位置重播过渡。
             if (needsAdjustment) {
-                // 手动触发动画开始，以处理 React 属性未更改的情况
-                // （例如，拖走后又弹回同一位置）
                 if (elementRef.current) {
-                    elementRef.current.classList.add(styles.bounceBack);
+                    const basePxX = Math.round(sticker.x * viewportScale);
+                    const basePxY = Math.round(sticker.y * viewportScale);
+                    const droppedPxX = pendingPosition ? basePxX + Math.round(pendingDeltaPx.dx) : basePxX;
+                    const droppedPxY = pendingPosition ? basePxY + Math.round(pendingDeltaPx.dy) : basePxY;
+                    const finalPxX = Math.round(finalX * viewportScale);
+                    const finalPxY = Math.round(finalY * viewportScale);
+                    const offsetX = droppedPxX - finalPxX;
+                    const offsetY = droppedPxY - finalPxY;
+
+                    elementRef.current.style.left = `${finalPxX}px`;
+                    elementRef.current.style.top = `${finalPxY}px`;
+                    elementRef.current.style.translate = '';
+
+                    if (bounceAnimRef.current) {
+                        bounceAnimRef.current.cancel();
+                        bounceAnimRef.current = null;
+                    }
+                    if (offsetX !== 0 || offsetY !== 0) {
+                        const anim = elementRef.current.animate(
+                            [
+                                { translate: `${offsetX}px ${offsetY}px` },
+                                { translate: '0px 0px' },
+                            ],
+                            {
+                                duration: 350,
+                                easing: 'cubic-bezier(0.34, 1.56, 0.64, 1)',
+                            }
+                        );
+                        bounceAnimRef.current = anim;
+                        anim.onfinish = () => {
+                            if (bounceAnimRef.current === anim) {
+                                bounceAnimRef.current = null;
+                            }
+                        };
+                    }
+                }
+            } else if (elementRef.current) {
+                elementRef.current.style.translate = '';
+                if (pendingPosition) {
                     elementRef.current.style.left = `${Math.round(finalX * viewportScale)}px`;
                     elementRef.current.style.top = `${Math.round(finalY * viewportScale)}px`;
                 }
-
-                setIsBouncing(true);
-                // 动画完成后移除 bounce 类
-                setTimeout(() => setIsBouncing(false), 350);
             }
 
             if (needsAdjustment || pendingPosition) {
@@ -543,7 +594,7 @@ const StickerItemComponent: React.FC<StickerItemProps> = ({
             onDragEnd?.();
 
             // Clear dragOver state
-            const cleanupRecycleBin = document.getElementById('sticker-recycle-bin');
+            const cleanupRecycleBin = getRecycleBin();
             if (cleanupRecycleBin) {
                 cleanupRecycleBin.classList.remove(styles.dragOver);
             }
@@ -557,25 +608,35 @@ const StickerItemComponent: React.FC<StickerItemProps> = ({
             physicsRef.current.targetRotation = 0;
         };
 
+        const handleMouseUp = (e: MouseEvent) => finishDrag(e.clientX, e.clientY);
+        const handleWindowBlur = () => finishDrag();
+
         // 使用捕获阶段确保拖拽事件通过所有 UI 层正常工作
         document.addEventListener('mousemove', handleMouseMove, { capture: true });
         // 使用捕获阶段进行 mouseup，以确保即使鼠标在可能停止传播的 Searcher/Dock 上方松开时，我们也能收到事件
         document.addEventListener('mouseup', handleMouseUp, { capture: true });
+        window.addEventListener('blur', handleWindowBlur);
 
         return () => {
             document.removeEventListener('mousemove', handleMouseMove, { capture: true });
             document.removeEventListener('mouseup', handleMouseUp, { capture: true });
+            window.removeEventListener('blur', handleWindowBlur);
             if (positionRafId !== null) {
                 cancelAnimationFrame(positionRafId);
             }
         };
     }, [isDragging, isBatchSelected, onBatchDelete, onBatchPositionCommit, onBatchPositionPreview, onDelete, onPositionChange, sticker.id, sticker.x, sticker.y, updatePhysics, viewportScale]);
 
-    // 卸载时清理 RAF
+    // 卸载时清理 RAF、回弹动画和所有定时器
     useEffect(() => {
         return () => {
             if (rafRef.current) cancelAnimationFrame(rafRef.current);
             if (cleaningTimerRef.current) clearTimeout(cleaningTimerRef.current);
+            if (bounceAnimRef.current) {
+                bounceAnimRef.current.cancel();
+                bounceAnimRef.current = null;
+            }
+            if (deleteTimerRef.current) clearTimeout(deleteTimerRef.current);
         };
     }, []);
 
@@ -598,6 +659,7 @@ const StickerItemComponent: React.FC<StickerItemProps> = ({
     useEffect(() => {
         if (!isResizing) return;
 
+        const releaseBgPerf = beginUiInteraction();
         let resizeRafId: number | null = null;
         let pendingScale: number | null = null;
 
@@ -608,7 +670,7 @@ const StickerItemComponent: React.FC<StickerItemProps> = ({
             const dy = e.clientY - resizeStartRef.current.y;
             const delta = (dx + dy) / 2;
 
-            const scaleDelta = delta / 200;
+            const scaleDelta = delta / (200 * viewportScale);
             const newScale = Math.max(0.2, Math.min(3, resizeStartRef.current.startScale + scaleDelta));
 
             // RAF 节流
@@ -636,29 +698,29 @@ const StickerItemComponent: React.FC<StickerItemProps> = ({
 
         document.addEventListener('mousemove', handleMouseMove);
         document.addEventListener('mouseup', handleMouseUp);
+        window.addEventListener('blur', handleMouseUp);
 
         return () => {
+            releaseBgPerf();
             document.removeEventListener('mousemove', handleMouseMove);
             document.removeEventListener('mouseup', handleMouseUp);
+            window.removeEventListener('blur', handleMouseUp);
             if (resizeRafId !== null) {
                 cancelAnimationFrame(resizeRafId);
             }
         };
-    }, [isResizing, onScaleChange]);
+    }, [isResizing, onScaleChange, viewportScale]);
 
     // 获取图片原始宽度以进行缩放计算
     const handleImageLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
         setImageNaturalWidth(e.currentTarget.naturalWidth);
+        requestAnimationFrame(() => onContentSizeReady?.());
     };
 
     const handleDoubleClick = (e: React.MouseEvent) => {
         e.stopPropagation();
         if (sticker.linkCard) {
-            if (openInNewTab) {
-                window.open(sticker.linkCard.url, '_blank', 'noopener,noreferrer');
-            } else {
-                window.location.href = sticker.linkCard.url;
-            }
+            openSafeUrl(sticker.linkCard.url, openInNewTab);
             return;
         }
         onDoubleClick?.();
@@ -669,21 +731,21 @@ const StickerItemComponent: React.FC<StickerItemProps> = ({
         sticker.type === 'text' && styles.stickerText,
         isDragging && styles.dragging,
         isResizing && styles.resizing,
-        isBouncing && styles.bounceBack,
         isDropDeleting && styles.dropDelete,
         isSelected && !isBatchSelected && styles.selected,
         isBatchSelected && styles.batchSelected,
         isCreativeMode && styles.creativeHover,
     ].filter(Boolean).join(' ');
 
-    // 根据缩放比例计算实际图片宽度（不受视口缩放影响，固定尺寸）
+    // 位置与尺寸同步乘以 viewportScale，保持舞台相对构图一致
     const displayScale = resizePreviewScale ?? (sticker.scale || 1);
+    const renderedScale = displayScale * viewportScale;
     const imageWidth = sticker.type === 'image'
-        ? Math.min(imageNaturalWidth, IMAGE_MAX_WIDTH) * displayScale
+        ? Math.min(imageNaturalWidth, IMAGE_MAX_WIDTH) * renderedScale
         : undefined;
 
-    // 为文字贴纸计算字体大小（不受视口缩放影响，固定尺寸）
-    const scaledFontSize = (sticker.style?.fontSize || 40);
+    // 文字贴纸字号随舞台等比缩放
+    const scaledFontSize = (sticker.style?.fontSize || 40) * viewportScale;
 
     return (
         <>
@@ -693,9 +755,10 @@ const StickerItemComponent: React.FC<StickerItemProps> = ({
                 style={{
                     left: Math.round(sticker.x * viewportScale),
                     top: Math.round(sticker.y * viewportScale),
+                    '--sticker-viewport-scale': viewportScale,
                     // 拖拽期间提升 z-index 以保持在 UI 元素之上
                     zIndex: isDragging ? 'var(--z-modal)' : (sticker.zIndex || 'var(--z-canvas)'),
-                }}
+                } as React.CSSProperties}
                 data-sticker-id={sticker.id}
                 onMouseDown={handleMouseDown}
                 onDoubleClick={handleDoubleClick}
@@ -718,7 +781,7 @@ const StickerItemComponent: React.FC<StickerItemProps> = ({
                                 {sticker.isChecked && (
                                     <span
                                         className={styles.toolbarIcon}
-                                        style={{ WebkitMaskImage: `url(${checkIcon})`, maskImage: `url(${checkIcon})`, backgroundColor: 'var(--black)', width: 'var(--icon-size-sm)', height: 'var(--icon-size-sm)', position: 'absolute', left: '50%', top: '50%', transform: 'translate(-50%, -50%)' }}
+                                        style={{ WebkitMaskImage: `url(${checkIcon})`, maskImage: `url(${checkIcon})`, backgroundColor: 'var(--black)', width: 'calc(var(--icon-size-sm) * var(--sticker-viewport-scale, 1))', height: 'calc(var(--icon-size-sm) * var(--sticker-viewport-scale, 1))', position: 'absolute', left: '50%', top: '50%', transform: 'translate(-50%, -50%)' }}
                                     />
                                 )}
                             </button>
@@ -779,22 +842,22 @@ const StickerItemComponent: React.FC<StickerItemProps> = ({
                     </div>
                 ) : sticker.type === 'widget' && ['dateClock', 'flipClock', 'shakeClock', 'posterClock', 'calendar', 'focus', 'countdown', 'coin'].includes(sticker.widgetType || '') ? (
                     <div className={[styles.widgetContainer, styles.productivityWidgetContainer, isDragging && styles.dragging, isCreativeMode && styles.creativeHover].filter(Boolean).join(' ')}>
-                        <ProductivityWidget sticker={sticker} scale={displayScale} shakeClockRef={shakeClockRef} />
+                        <ProductivityWidget sticker={sticker} scale={renderedScale} shakeClockRef={shakeClockRef} />
                         <ResizeHandle onMouseDown={handleResizeStart} />
                     </div>
                 ) : sticker.type === 'widget' && sticker.widgetType === 'roundedAnalogClock' ? (
                     <div className={[styles.widgetContainer, styles.analogWidgetContainer, isDragging && styles.dragging, isCreativeMode && styles.creativeHover].filter(Boolean).join(' ')}>
-                        <AnalogClockWidget scale={displayScale} shape="roundedSquare" />
+                        <AnalogClockWidget scale={renderedScale} shape="roundedSquare" />
                         <ResizeHandle onMouseDown={handleResizeStart} />
                     </div>
                 ) : sticker.type === 'widget' && sticker.widgetType === 'analogClock' ? (
                     <div className={[styles.widgetContainer, styles.analogWidgetContainer, isDragging && styles.dragging, isCreativeMode && styles.creativeHover].filter(Boolean).join(' ')}>
-                        <AnalogClockWidget scale={displayScale} />
+                        <AnalogClockWidget scale={renderedScale} />
                         <ResizeHandle onMouseDown={handleResizeStart} />
                     </div>
                 ) : sticker.type === 'widget' && sticker.widgetType === 'clock' ? (
                     <div className={[styles.widgetContainer, styles.digitalWidgetContainer, isDragging && styles.dragging, isCreativeMode && styles.creativeHover].filter(Boolean).join(' ')}>
-                        <ClockWidget scale={displayScale} />
+                        <ClockWidget scale={renderedScale} />
                         <ResizeHandle onMouseDown={handleResizeStart} />
                     </div>
                 ) : (

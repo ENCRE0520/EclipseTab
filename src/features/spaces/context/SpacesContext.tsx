@@ -122,20 +122,19 @@ export function SpacesProvider({ children }: SpacesProviderProps) {
         return spaces.find(s => s.id === activeSpaceId) || spaces[0];
     }, [spaces, activeSpaceId]);
 
-    // 派生：当前索引
+    // 派生：当前索引（保护 activeSpaceId 异常时不会返回 -1）
     const currentIndex = useMemo(() => {
-        return spaces.findIndex(s => s.id === activeSpaceId);
+        const idx = spaces.findIndex(s => s.id === activeSpaceId);
+        return idx >= 0 ? idx : 0;
     }, [spaces, activeSpaceId]);
 
     // 首次加载时预取所有空间的图标到内存缓存
     // 这样切换空间时图标已在缓存中，不需要重新从 IndexedDB 加载
     const hasPrefetchedRef = useRef(false);
+    const isInitialMountRef = useRef(true);
     const spacesRef = useRef(spacesState);
+    spacesRef.current = spacesState;
     const attemptedHydrationRef = useRef<Set<string>>(new Set());
-
-    useEffect(() => {
-        spacesRef.current = spacesState;
-    }, [spacesState]);
 
     // 静默补全缺失或只有网址的图标：联网时把图标存进本地，断网也能显示。
     // 老用户已有的「网址型图标」也会在第一次联网时自动修复。
@@ -282,77 +281,97 @@ export function SpacesProvider({ children }: SpacesProviderProps) {
     }, [hydrateOfflineIcons]);
 
     // 快捷方式的编辑和删除是低频、用户明确触发的操作，应在状态提交后立即落盘。
-    // 原先的 500ms 防抖在新标签页快速关闭/刷新时会被 effect cleanup 取消，导致
-    // 修改看似成功却在下次打开时恢复为旧数据。
+    // 跳过首次挂载时的冗余写入（此时数据刚从 localStorage 读取）。
     useEffect(() => {
+        if (isInitialMountRef.current) {
+            isInitialMountRef.current = false;
+            return;
+        }
         storage.saveSpaces(spacesState);
     }, [spacesState]);
 
+    // 跨标签页同步：其他标签页修改空间/快捷方式时同步更新状态
+    useEffect(() => {
+        const handleStorage = (e: StorageEvent) => {
+            if (e.key === 'eclipsetab_spaces' && e.newValue) {
+                setSpacesState(storage.getSpaces());
+            }
+        };
+        window.addEventListener('storage', handleStorage);
+        return () => window.removeEventListener('storage', handleStorage);
+    }, []);
+
     // ============================================================================
-    // 空间切换操作
+    // 空间切换操作（通过 ref + 函数式更新保持引用完全稳定）
     // ============================================================================
 
+    // 注意：Dock 动画会在退场前先调用 setIsSwitching(true)，120ms 后再调用 switchToNextSpace/switchToSpace。
+    // 动画重入防抖已由 Dock 侧的 isSwitching 判断把关，此处不应再因 isSwitching 为 true 而拦截状态切换。
     const switchToNextSpace = useCallback(() => {
-        if (isSwitching || spaces.length <= 1) return;
-
-        const nextIndex = (currentIndex + 1) % spaces.length;
-        const nextSpace = spaces[nextIndex];
-
-        setSpacesState(prev => ({
-            ...prev,
-            activeSpaceId: nextSpace.id,
-        }));
-    }, [isSwitching, spaces, currentIndex]);
+        setSpacesState(prev => {
+            if (prev.spaces.length <= 1) return prev;
+            const idx = prev.spaces.findIndex(s => s.id === prev.activeSpaceId);
+            const safeIdx = idx >= 0 ? idx : 0;
+            const nextSpace = prev.spaces[(safeIdx + 1) % prev.spaces.length];
+            return {
+                ...prev,
+                activeSpaceId: nextSpace.id,
+            };
+        });
+    }, []);
 
     const switchToSpace = useCallback((spaceId: string) => {
-        if (isSwitching) return;
-
-        const targetSpace = spaces.find(s => s.id === spaceId);
-        if (!targetSpace) return;
-
-        setSpacesState(prev => ({
-            ...prev,
-            activeSpaceId: spaceId,
-        }));
-    }, [isSwitching, spaces]);
+        setSpacesState(prev => {
+            if (prev.activeSpaceId === spaceId) return prev;
+            const targetSpace = prev.spaces.find(s => s.id === spaceId);
+            if (!targetSpace) return prev;
+            return {
+                ...prev,
+                activeSpaceId: spaceId,
+            };
+        });
+    }, []);
 
     // ============================================================================
     // 空间管理操作
     // ============================================================================
 
     const addSpace = useCallback((name?: string) => {
-        const newSpace = createDefaultSpace(name || `Space ${spaces.length + 1}`);
-
-        setSpacesState(prev => ({
-            ...prev,
-            spaces: [...prev.spaces, newSpace],
-            activeSpaceId: newSpace.id, // 自动跳转到新空间
-        }));
-    }, [spaces.length]);
+        setSpacesState(prev => {
+            const newSpace = createDefaultSpace(name || `Space ${prev.spaces.length + 1}`);
+            return {
+                ...prev,
+                spaces: [...prev.spaces, newSpace],
+                activeSpaceId: newSpace.id, // 自动跳转到新空间
+            };
+        });
+    }, []);
 
     const deleteSpace = useCallback((spaceId: string) => {
-        if (spaces.length <= 1) {
-            console.warn('[SpacesContext] Cannot delete the last space');
-            return;
-        }
+        setSpacesState(prev => {
+            if (prev.spaces.length <= 1) {
+                console.warn('[SpacesContext] Cannot delete the last space');
+                return prev;
+            }
 
-        const deleteIndex = spaces.findIndex(s => s.id === spaceId);
-        if (deleteIndex === -1) return;
+            const deleteIndex = prev.spaces.findIndex(s => s.id === spaceId);
+            if (deleteIndex === -1) return prev;
 
-        // 确定删除后要跳转到的空间
-        let newActiveId = activeSpaceId;
-        if (spaceId === activeSpaceId) {
-            // 删除的是当前空间，跳转到上一个（如果是第一个则跳转到下一个）
-            const newIndex = deleteIndex === 0 ? 1 : deleteIndex - 1;
-            newActiveId = spaces[newIndex].id;
-        }
+            // 确定删除后要跳转到的空间
+            let newActiveId = prev.activeSpaceId;
+            if (spaceId === prev.activeSpaceId) {
+                // 删除的是当前空间，跳转到上一个（如果是第一个则跳转到下一个）
+                const newIndex = deleteIndex === 0 ? 1 : deleteIndex - 1;
+                newActiveId = prev.spaces[newIndex].id;
+            }
 
-        setSpacesState(prev => ({
-            ...prev,
-            spaces: prev.spaces.filter(s => s.id !== spaceId),
-            activeSpaceId: newActiveId,
-        }));
-    }, [spaces, activeSpaceId]);
+            return {
+                ...prev,
+                spaces: prev.spaces.filter(s => s.id !== spaceId),
+                activeSpaceId: newActiveId,
+            };
+        });
+    }, []);
 
     const renameSpace = useCallback((spaceId: string, newName: string) => {
         if (!newName.trim()) return;
@@ -371,7 +390,7 @@ export function SpacesProvider({ children }: SpacesProviderProps) {
 
     const importSpace = useCallback(async (data: SpaceExportData) => {
         // createSpaceFromImport 现在是 async，会压缩图标
-        const newSpace = await createSpaceFromImport(data, spaces);
+        const newSpace = await createSpaceFromImport(data, spacesRef.current.spaces);
 
         setSpacesState(prev => ({
             ...prev,
@@ -380,11 +399,11 @@ export function SpacesProvider({ children }: SpacesProviderProps) {
         }));
 
         return newSpace;
-    }, [spaces]);
+    }, []);
 
     const importMultipleSpaces = useCallback(async (data: MultiSpaceExportData) => {
         // 创建多个空间
-        const newSpaces = await createSpacesFromMultiImport(data, spaces);
+        const newSpaces = await createSpacesFromMultiImport(data, spacesRef.current.spaces);
 
         if (newSpaces.length > 0) {
             setSpacesState(prev => ({
@@ -395,7 +414,7 @@ export function SpacesProvider({ children }: SpacesProviderProps) {
         }
 
         return newSpaces;
-    }, [spaces]);
+    }, []);
 
     // ============================================================================
     // 置顶空间
@@ -564,7 +583,7 @@ export function useSpaces(): SpacesContextType {
         throw new Error('useSpaces must be used within a SpacesProvider');
     }
 
-    return { ...dataContext, ...actionsContext };
+    return useMemo(() => ({ ...dataContext, ...actionsContext }), [dataContext, actionsContext]);
 }
 
 /**
@@ -584,5 +603,5 @@ export function useSpaceSwitching(): {
 } {
     const { isSwitching } = useSpacesData();
     const { setIsSwitching } = useSpacesActions();
-    return { isSwitching, setIsSwitching };
+    return useMemo(() => ({ isSwitching, setIsSwitching }), [isSwitching, setIsSwitching]);
 }

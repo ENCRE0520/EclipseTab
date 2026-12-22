@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { SearchEngine } from '@/shared/types';
 import { storage } from '@/shared/utils/storage';
+import { openSafeUrl } from '@/shared/utils/url';
 import styles from './Searcher.module.css';
 import { useSearchSuggestions } from '@/features/search/hooks/useSearchSuggestions';
 import { useLanguage } from '@/shared/context/LanguageContext';
@@ -28,6 +29,13 @@ export const Searcher: React.FC<SearcherProps> = ({
   const [activeIndex, setActiveIndex] = useState(-1);
   const [showTabHint, setShowTabHint] = useState(() => !storage.getSearchTabHintDismissed());
   const inputRef = useRef<HTMLInputElement>(null);
+  const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+    };
+  }, []);
 
   const { suggestions } = useSearchSuggestions(query);
 
@@ -85,15 +93,22 @@ export const Searcher: React.FC<SearcherProps> = ({
   };
 
   const handleSearch = (searchQuery: string) => {
-    if (!searchQuery.trim()) return;
+    const trimmed = searchQuery.trim();
+    if (!trimmed) return;
 
-    // 检查是否是 URL
+    // 检查是否是带显式 http/https 协议的 URL（拦截 javascript:/data: 等危险协议）
+    let isExplicitHttpUrl = false;
     try {
-      const url = new URL(searchQuery);
-      window.open(url.toString(), openInNewTab ? '_blank' : '_self');
+      const parsed = new URL(trimmed);
+      isExplicitHttpUrl = parsed.protocol === 'http:' || parsed.protocol === 'https:';
     } catch {
-      // 不是 URL，进行搜索
-      onSearch(searchQuery);
+      isExplicitHttpUrl = false;
+    }
+
+    if (isExplicitHttpUrl) {
+      openSafeUrl(trimmed, openInNewTab);
+    } else {
+      onSearch(trimmed);
     }
     setQuery(''); // 可选：搜索后清空查询内容
     // 强制关闭建议列表
@@ -191,10 +206,20 @@ export const Searcher: React.FC<SearcherProps> = ({
             value={query}
             onChange={handleQueryChange}
             onKeyDown={handleKeyDown}
-            onFocus={() => setIsFocused(true)}
+            onFocus={() => {
+              if (blurTimerRef.current) {
+                clearTimeout(blurTimerRef.current);
+                blurTimerRef.current = null;
+              }
+              setIsFocused(true);
+            }}
             onBlur={() => {
               // 延迟隐藏建议列表以允许点击事件触发
-              setTimeout(() => setIsFocused(false), 200);
+              if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+              blurTimerRef.current = setTimeout(() => {
+                blurTimerRef.current = null;
+                setIsFocused(false);
+              }, 200);
             }}
           />
         </div>

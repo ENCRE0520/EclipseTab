@@ -399,9 +399,9 @@ const tryFetchStrategy = async (
   minSize: number
 ): Promise<NetworkIconResult | null> => {
   try {
-    // 并行尝试高优先级候选
+    // 并行尝试高优先级候选（单次请求，避免小于 minSize 时重复发两轮网络请求）
     const highResults = await Promise.allSettled(
-      highPriorityCandidates.map(src => fetchAndProbeImage(src, 2000, minSize))
+      highPriorityCandidates.map(src => fetchAndProbeImage(src, 2000, 0))
     );
 
     const validHigh = highResults
@@ -411,36 +411,17 @@ const tryFetchStrategy = async (
       .map(r => r.value)
       .sort((a, b) => b.width - a.width);
 
+    // 优先选满足 minSize 的最大官方图标；官方图标即使小于 minSize，也比第三方服务更可信
     if (validHigh.length > 0) {
-      const best = validHigh[0];
+      const bestLarge = minSize > 0
+        ? validHigh.find(v => v.width >= minSize && v.height >= minSize)
+        : validHigh[0];
+      const best = bestLarge || validHigh[0];
       return {
         kind: 'blob',
         blob: best.blob,
         iconSmall: best.width < SMALL_ICON_THRESHOLD || best.height < SMALL_ICON_THRESHOLD
       };
-    }
-
-    // 官方图标即使小于 100px，也比第三方服务返回的非官方图标更可信
-    if (minSize > 0) {
-      const smallOfficialResults = await Promise.allSettled(
-        highPriorityCandidates.map(src => fetchAndProbeImage(src, 2000, 0))
-      );
-
-      const validSmallOfficial = smallOfficialResults
-        .filter((r): r is PromiseFulfilledResult<{ blob: Blob; width: number; height: number }> =>
-          r.status === 'fulfilled'
-        )
-        .map(r => r.value)
-        .sort((a, b) => b.width - a.width);
-
-      if (validSmallOfficial.length > 0) {
-        const best = validSmallOfficial[0];
-        return {
-          kind: 'blob',
-          blob: best.blob,
-          iconSmall: best.width < SMALL_ICON_THRESHOLD || best.height < SMALL_ICON_THRESHOLD
-        };
-      }
     }
 
     // 并行尝试 fallback（接受任意尺寸）
@@ -524,6 +505,7 @@ const probeImageLegacy = (
     let settled = false;
 
     const cleanup = () => {
+      clearTimeout(timerId);
       img.onload = null;
       img.onerror = null;
       if (!settled) {
@@ -531,9 +513,19 @@ const probeImageLegacy = (
       }
     };
 
+    const timerId = setTimeout(() => {
+      if (!settled) {
+        cleanup();
+        settled = true;
+        reject('Timeout');
+      }
+    }, 5000);
+
     // 不设置 crossOrigin，允许跨域加载（opaque response）
     img.onload = () => {
+      if (settled) return;
       settled = true;
+      cleanup();
       if (minSize > 0) {
         if (img.naturalWidth >= minSize && img.naturalHeight >= minSize) {
           resolve({ url: src, width: img.naturalWidth, height: img.naturalHeight });
@@ -551,17 +543,12 @@ const probeImageLegacy = (
       }
     };
     img.onerror = () => {
+      if (settled) return;
       settled = true;
+      cleanup();
       reject('Failed to load');
     };
     img.src = src;
-
-    setTimeout(() => {
-      if (!settled) {
-        cleanup();
-        reject('Timeout');
-      }
-    }, 5000);
   });
 };
 
@@ -619,11 +606,34 @@ const imageUrlToBlob = async (
 const loadImageWithCORS = (src: string): Promise<HTMLImageElement> => {
   return new Promise((resolve, reject) => {
     const img = new Image();
+    let settled = false;
+    const cleanup = () => {
+      clearTimeout(timerId);
+      img.onload = null;
+      img.onerror = null;
+    };
+    const timerId = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        cleanup();
+        img.src = '';
+        reject('Timeout');
+      }
+    }, 5000);
     img.crossOrigin = 'anonymous';
-    img.onload = () => resolve(img);
-    img.onerror = () => reject('Failed to load with CORS');
+    img.onload = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(img);
+    };
+    img.onerror = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject('Failed to load with CORS');
+    };
     img.src = src;
-    setTimeout(() => reject('Timeout'), 5000);
   });
 };
 
@@ -869,14 +879,24 @@ export const generateFolderIcon = (items: Array<{ icon?: string }>): string => {
     if (!icon) {
       return `<rect x="${x}" y="${y}" width="32" height="32" rx="8" fill="rgba(128,128,128,0.2)"/>`;
     }
+    const safeHref = icon
+      .replace(/&/g, '&amp;')
+      .replace(/"/g, '&quot;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
     return `
           <g clip-path="url(#clip-${index})">
-            <image href="${icon}" x="${x}" y="${y}" width="32" height="32" preserveAspectRatio="xMidYMid slice"/>
+            <image href="${safeHref}" x="${x}" y="${y}" width="32" height="32" preserveAspectRatio="xMidYMid slice"/>
           </g>
         `;
   }).join('')}
     </svg>
   `;
 
-  return `data:image/svg+xml;base64,${btoa(svg)}`;
+  const utf8Bytes = new TextEncoder().encode(svg);
+  let binary = '';
+  for (let i = 0; i < utf8Bytes.length; i++) {
+    binary += String.fromCharCode(utf8Bytes[i]);
+  }
+  return `data:image/svg+xml;base64,${btoa(binary)}`;
 };

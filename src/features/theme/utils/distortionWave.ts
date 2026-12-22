@@ -777,6 +777,8 @@ vec3 blendLuminous(vec3 base, vec3 tint, float amount) {
 
 vec3 sampleViews(vec2 uv, float revealMask) {
     vec2 clamped = clamp(uv, vec2(0.001), vec2(0.999));
+    if (revealMask <= 0.001) return texture(uPrevTex, clamped).rgb;
+    if (revealMask >= 0.999) return texture(uNextTex, clamped).rgb;
     vec3 prevC = texture(uPrevTex, clamped).rgb;
     vec3 nextC = texture(uNextTex, clamped).rgb;
     return mix(prevC, nextC, revealMask);
@@ -887,28 +889,34 @@ void main() {
     float blurRadius = 0.028 * swellEnv;
     float chromaSplit = 0.020 * swellEnv;
 
-    // 沿着波前法向 + 轻微切向做 9-tap 渐进模糊，波峰处柔和厚重，远离波峰完全锐利
-    vec2 tangentUv = vec2(-normalUv.y, normalUv.x);
-    vec3 colorAccum = vec3(0.0);
-    float weightSum = 0.0;
+    // 远离波峰（swellEnv 趋近 0）时模糊与色散均为 0，直接单次采样，跳过 27 次冗余纹理查询
+    vec3 color;
+    if (swellEnv < 0.002) {
+        color = sampleViews(warpedUv, revealMask);
+    } else {
+        // 沿着波前法向 + 轻微切向做 9-tap 渐进模糊，波峰处柔和厚重，远离波峰完全锐利
+        vec2 tangentUv = vec2(-normalUv.y, normalUv.x);
+        vec3 colorAccum = vec3(0.0);
+        float weightSum = 0.0;
 
-    for (int i = -4; i <= 4; i++) {
-        float fi = float(i);
-        float w = exp(-fi * fi * 0.24);
-        vec2 radialShift = normalUv * (fi * blurRadius * 0.36);
-        vec2 subtleCross = tangentUv * (sin(fi * 1.7) * blurRadius * 0.08);
-        vec2 tapBase = warpedUv + radialShift + subtleCross;
+        for (int i = -4; i <= 4; i++) {
+            float fi = float(i);
+            float w = exp(-fi * fi * 0.24);
+            vec2 radialShift = normalUv * (fi * blurRadius * 0.36);
+            vec2 subtleCross = tangentUv * (sin(fi * 1.7) * blurRadius * 0.08);
+            vec2 tapBase = warpedUv + radialShift + subtleCross;
 
-        // RGB 三通道沿法向错开，形成棱镜色散边
-        float r = sampleViews(tapBase + normalUv * chromaSplit, revealMask).r;
-        float g = sampleViews(tapBase, revealMask).g;
-        float b = sampleViews(tapBase - normalUv * chromaSplit, revealMask).b;
+            // RGB 三通道沿法向错开，形成棱镜色散边
+            float r = sampleViews(tapBase + normalUv * chromaSplit, revealMask).r;
+            float g = sampleViews(tapBase, revealMask).g;
+            float b = sampleViews(tapBase - normalUv * chromaSplit, revealMask).b;
 
-        colorAccum += vec3(r, g, b) * w;
-        weightSum += w;
+            colorAccum += vec3(r, g, b) * w;
+            weightSum += w;
+        }
+
+        color = colorAccum / max(0.001, weightSum);
     }
-
-    vec3 color = colorAccum / max(0.001, weightSum);
 
     // ------------------------------------------------------------------------
     // 4. 多色调波峰光带、前沿亮白玻璃脊线与尾迹
@@ -948,28 +956,30 @@ void main() {
     // ------------------------------------------------------------------------
     // 5. 随波前漂浮上升的柔和微粒 (Drifting Sparkle Particles)
     // ------------------------------------------------------------------------
-    float sparkleMask = 0.0;
-    // 两层不同尺度的微粒随波前向上漂浮，呈现景深与自然闪烁
-    for (int layer = 0; layer < 2; layer++) {
-        float fl = float(layer);
-        float cellSize = (layer == 0 ? 28.0 : 42.0) * uDpr;
-        vec2 drift = vec2(0.0, -uTime * (layer == 0 ? 68.0 : 42.0) * uDpr);
-        vec2 pCoord = vUv * uResolution + drift;
-        vec2 cell = floor(pCoord / cellSize);
-        float rnd = hash21(cell + fl * 37.1);
-
-        if (rnd > 0.72) {
-            vec2 jitter = vec2(fract(rnd * 19.3), fract(rnd * 73.7)) * 0.62 + 0.19;
-            vec2 local = fract(pCoord / cellSize) - jitter;
-            float r = length(local) * cellSize;
-            float dotSize = mix(1.4, 3.2, fract(rnd * 41.7)) * uDpr;
-            float dotGlow = smoothstep(dotSize, dotSize * 0.18, r);
-            float twinkle = 0.45 + 0.55 * sin(uTime * (6.5 + fl * 3.0) + rnd * 62.83);
-            sparkleMask += dotGlow * twinkle * (layer == 0 ? 0.75 : 0.55);
-        }
-    }
     float particleBand = clamp(swellEnv * 1.15 + wake * 0.55 + gatherGlow * 0.7, 0.0, 1.0);
-    color = blendLuminous(color, mix(bandColor, vec3(1.0), 0.68), clamp(sparkleMask * particleBand * 0.75, 0.0, 0.85));
+    if (particleBand > 0.002) {
+        float sparkleMask = 0.0;
+        // 两层不同尺度的微粒随波前向上漂浮，呈现景深与自然闪烁
+        for (int layer = 0; layer < 2; layer++) {
+            float fl = float(layer);
+            float cellSize = (layer == 0 ? 28.0 : 42.0) * uDpr;
+            vec2 drift = vec2(0.0, -uTime * (layer == 0 ? 68.0 : 42.0) * uDpr);
+            vec2 pCoord = vUv * uResolution + drift;
+            vec2 cell = floor(pCoord / cellSize);
+            float rnd = hash21(cell + fl * 37.1);
+
+            if (rnd > 0.72) {
+                vec2 jitter = vec2(fract(rnd * 19.3), fract(rnd * 73.7)) * 0.62 + 0.19;
+                vec2 local = fract(pCoord / cellSize) - jitter;
+                float r = length(local) * cellSize;
+                float dotSize = mix(1.4, 3.2, fract(rnd * 41.7)) * uDpr;
+                float dotGlow = smoothstep(dotSize, dotSize * 0.18, r);
+                float twinkle = 0.45 + 0.55 * sin(uTime * (6.5 + fl * 3.0) + rnd * 62.83);
+                sparkleMask += dotGlow * twinkle * (layer == 0 ? 0.75 : 0.55);
+            }
+        }
+        color = blendLuminous(color, mix(bandColor, vec3(1.0), 0.68), clamp(sparkleMask * particleBand * 0.75, 0.0, 0.85));
+    }
 
     // ------------------------------------------------------------------------
     // 6. 随波前逐段点亮的视口边缘彩晕 + 1.5px 玻璃高光线 (Edge Glow & Hairline)
@@ -1035,10 +1045,10 @@ export async function createLiveSnapshotUpdater(
               showCloudSea: false,
           });
 
-    return () => {
-        const ctx = targetCanvas.getContext('2d');
-        if (!ctx) return null;
+    const ctx = targetCanvas.getContext('2d');
+    if (!ctx) return null;
 
+    return () => {
         const width = targetCanvas.width;
         const height = targetCanvas.height;
         if (width === 0 || height === 0) return null;
@@ -1344,6 +1354,10 @@ export class DistortionWaveEngine {
         this.holding = false;
         const startTime = performance.now();
         let revealNotified = false;
+        let lastLiveUploadTime = startTime;
+        // 动态背景（云朵 / 云海 / 地球 / 视频）在 1.6s 过渡期内按 20fps 同步刷新纹理，
+        // 既保持动态背景丝滑流动，又将跨上下文 GPU 回读与 texSubImage2D 带宽降低 70%–85%
+        const LIVE_TEX_UPDATE_INTERVAL_MS = 50;
 
         const drawFrame = (now: number) => {
             if (!this.playing || !this.gl || !this.uniforms) return;
@@ -1351,8 +1365,8 @@ export class DistortionWaveEngine {
             const elapsed = Math.max(0, now - startTime);
             const progress = Math.min(1, elapsed / durationMs);
 
-            // 波纹播放期间实时刷新动态背景图层（云朵 / 云海 / 地球 / 视频），避免切换过程中画面停滞
-            if (elapsed > 0) {
+            if (elapsed > 0 && now - lastLiveUploadTime >= LIVE_TEX_UPDATE_INTERVAL_MS) {
+                lastLiveUploadTime = now;
                 if (options.getPrevFrame && this.prevTex && progress < 0.85) {
                     const livePrev = options.getPrevFrame();
                     if (livePrev) {

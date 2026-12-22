@@ -57,7 +57,7 @@ function getGlobeMetrics(width: number, height: number) {
     return { cx, cy, radius };
 }
 
-export const GlobeTexture: React.FC<GlobeTextureProps> = ({ color, className, style }) => {
+export const GlobeTexture: React.FC<GlobeTextureProps> = React.memo(({ color, className, style }) => {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const [userLocation, setUserLocation] = useState<GeoLocation>(() => getApproximateUserLocation());
 
@@ -112,6 +112,24 @@ export const GlobeTexture: React.FC<GlobeTextureProps> = ({ color, className, st
         const userPoint = latLonToCartesian(userLocation.lat, userLocation.lon);
         const userExclusionCos = Math.cos(2.1 * degToRad);
 
+        // 性能优化: 预先剔除用户定位点附近圆点并将可见点位压平到连续 Float32Array (x, y, z, radiusFactor, alphaFactor)
+        const packedTmp = new Float32Array(globePoints.length * 5);
+        let packedCount = 0;
+        for (let i = 0; i < globePoints.length; i++) {
+            const p = globePoints[i];
+            const dotToUser = p.x * userPoint.x + p.y * userPoint.y + p.z * userPoint.z;
+            if (dotToUser > userExclusionCos) continue;
+            const base = packedCount * 5;
+            packedTmp[base] = p.x;
+            packedTmp[base + 1] = p.y;
+            packedTmp[base + 2] = p.z;
+            packedTmp[base + 3] = p.isLand ? (0.66 + 0.34 * p.inland) : 0.43;
+            packedTmp[base + 4] = p.isLand ? (0.84 + 0.16 * p.inland) : 0.60;
+            packedCount++;
+        }
+        const packedPoints = packedTmp.subarray(0, packedCount * 5);
+        const packedLen = packedPoints.length;
+
         // 交互旋转与弹性回弹状态（保存在局部可变对象中，避免拖动期间触发 React 重渲染）
         let currentLon = defaultLon;
         let currentLat = defaultLat;
@@ -129,6 +147,7 @@ export const GlobeTexture: React.FC<GlobeTextureProps> = ({ color, className, st
         let cursorOverridden = false;
 
         let springRafId: number | null = null;
+        let dragRafId: number | null = null;
         let resizeRafId: number | null = null;
         let lastSpringTime = 0;
 
@@ -136,10 +155,12 @@ export const GlobeTexture: React.FC<GlobeTextureProps> = ({ color, className, st
             const width = window.innerWidth;
             const height = window.innerHeight;
             const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            const targetW = Math.round(width * dpr);
+            const targetH = Math.round(height * dpr);
 
-            if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
-                canvas.width = Math.round(width * dpr);
-                canvas.height = Math.round(height * dpr);
+            if (canvas.width !== targetW || canvas.height !== targetH) {
+                canvas.width = targetW;
+                canvas.height = targetH;
             }
 
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -152,21 +173,20 @@ export const GlobeTexture: React.FC<GlobeTextureProps> = ({ color, className, st
             const sinLon = Math.sin(currentLon);
             const cosLat = Math.cos(currentLat);
             const sinLat = Math.sin(currentLat);
+            const twoPi = Math.PI * 2;
 
             // 1. 绘制球面圆点：陆地按距海远近由小到大渐变，海洋以清晰的小尺寸圆点勾勒球体轮廓
             ctx.fillStyle = color;
-            for (let i = 0; i < globePoints.length; i++) {
-                const p = globePoints[i];
-
-                // 避开用户橙色圆点周围极小范围，防止重叠
-                const dotToUser = p.x * userPoint.x + p.y * userPoint.y + p.z * userPoint.z;
-                if (dotToUser > userExclusionCos) continue;
+            for (let idx = 0; idx < packedLen; idx += 5) {
+                const px = packedPoints[idx];
+                const py = packedPoints[idx + 1];
+                const pz = packedPoints[idx + 2];
 
                 // 正交投影：先绕 Y 轴旋至目标经度，再绕 X 轴旋至目标纬度
-                const x1 = p.x * cosLon - p.z * sinLon;
-                const z1 = p.x * sinLon + p.z * cosLon;
-                const y2 = p.y * cosLat - z1 * sinLat;
-                const z2 = p.y * sinLat + z1 * cosLat;
+                const x1 = px * cosLon - pz * sinLon;
+                const z1 = px * sinLon + pz * cosLon;
+                const y2 = py * cosLat - z1 * sinLat;
+                const z2 = py * sinLat + z1 * cosLat;
 
                 // 仅绘制正面半球，并在最外沿 (0.01~0.24) 平滑淡出避免硬切
                 if (z2 <= 0.01) continue;
@@ -175,23 +195,13 @@ export const GlobeTexture: React.FC<GlobeTextureProps> = ({ color, className, st
                 const screenY = cy - y2 * radius;
 
                 // 平滑边缘淡出与缩放曲线
-                const edgeRamp = Math.min(1, (z2 - 0.01) / 0.23);
+                const edgeRamp = z2 < 0.24 ? (z2 - 0.01) / 0.23 : 1;
                 const smoothEdge = edgeRamp * edgeRamp * (3 - 2 * edgeRamp);
                 const limbScale = 0.44 + 0.56 * Math.pow(z2, 0.48);
                 const limbAlpha = (0.12 + 0.88 * smoothEdge) * (0.50 + 0.50 * Math.pow(z2, 0.36));
 
-                let dotRadius: number;
-                let alphaScale: number;
-                if (p.isLand) {
-                    // 陆地：沿海圆点 (0.66) 到内陆腹地 (1.00) 平滑过渡
-                    const coastScale = 0.66 + 0.34 * p.inland;
-                    dotRadius = maxDotRadius * coastScale * limbScale;
-                    alphaScale = (0.84 + 0.16 * p.inland) * limbAlpha;
-                } else {
-                    // 海洋：清晰的小尺寸圆点 (0.43)，与陆地保持明确区分
-                    dotRadius = maxDotRadius * 0.43 * limbScale;
-                    alphaScale = 0.60 * limbAlpha;
-                }
+                const dotRadius = maxDotRadius * packedPoints[idx + 3] * limbScale;
+                const alphaScale = packedPoints[idx + 4] * limbAlpha;
 
                 // 沿球面法线方向做轻微透视压扁，使边缘圆点自然贴合球体弧度
                 const radialCompress = 0.55 + 0.45 * Math.pow(z2, 0.65);
@@ -200,9 +210,9 @@ export const GlobeTexture: React.FC<GlobeTextureProps> = ({ color, className, st
                 ctx.beginPath();
                 if (radialCompress < 0.96) {
                     const angle = Math.atan2(-y2, x1);
-                    ctx.ellipse(screenX, screenY, dotRadius * radialCompress, dotRadius, angle, 0, Math.PI * 2);
+                    ctx.ellipse(screenX, screenY, dotRadius * radialCompress, dotRadius, angle, 0, twoPi);
                 } else {
-                    ctx.arc(screenX, screenY, dotRadius, 0, Math.PI * 2);
+                    ctx.arc(screenX, screenY, dotRadius, 0, twoPi);
                 }
                 ctx.fill();
             }
@@ -351,7 +361,13 @@ export const GlobeTexture: React.FC<GlobeTextureProps> = ({ color, className, st
             lastPointerX = e.clientX;
             lastPointerY = e.clientY;
 
-            render();
+            // 拖拽重绘按 rAF 合帧，避免高刷触控板/鼠标每帧重复绘制 7200 个点
+            if (dragRafId === null) {
+                dragRafId = requestAnimationFrame(() => {
+                    dragRafId = null;
+                    render();
+                });
+            }
         };
 
         const finishDrag = (e: PointerEvent) => {
@@ -395,6 +411,7 @@ export const GlobeTexture: React.FC<GlobeTextureProps> = ({ color, className, st
         return () => {
             stopSpringBack();
             restoreBodyDragStyle();
+            if (dragRafId !== null) cancelAnimationFrame(dragRafId);
             if (resizeRafId !== null) cancelAnimationFrame(resizeRafId);
             window.removeEventListener('pointerdown', handlePointerDown);
             window.removeEventListener('pointermove', handlePointerMove);
@@ -414,4 +431,5 @@ export const GlobeTexture: React.FC<GlobeTextureProps> = ({ color, className, st
             aria-hidden="true"
         />
     );
-};
+});
+GlobeTexture.displayName = 'GlobeTexture';

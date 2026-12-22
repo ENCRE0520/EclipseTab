@@ -1,11 +1,14 @@
-import React, { useState, useRef, useCallback, useEffect } from 'react';
+import React, { useState, useRef, useCallback, useEffect, useLayoutEffect } from 'react';
 import { useDockUI } from '@/features/dock/context/DockContext';
 import { useZenShelf } from '@/features/shelf/context/ZenShelfContext';
+import { useThemeData } from '@/features/theme/context/ThemeContext';
+import { beginUiInteraction } from '@/features/theme/utils/bgPerfMode';
 import { LinkCardMetadata, Sticker, IMAGE_MAX_WIDTH } from '@/shared/types';
 import { compressStickerImageToBlob } from '@/features/theme/utils/imageCompression';
 import { copyBlobToClipboard, createImageStickerImage, createTextStickerImage, downloadBlob } from '@/features/theme/utils/canvasUtils';
 import { db } from '@/shared/utils/db';
 import { useLanguage } from '@/shared/context/LanguageContext';
+import { getFittedViewportScale, getViewportScale, setActiveViewportScale, StageContentBounds, StageItemBounds } from '@/features/shelf/utils/viewportScale';
 
 // 贴纸图片 ID 前缀
 const STICKER_IMG_PREFIX = 'stickerimg_';
@@ -61,13 +64,14 @@ const clampStickerPositionToViewport = (
     };
 };
 
-export const ZenShelf: React.FC<ZenShelfProps> = ({ onOpenSettings }) => {
+const ZenShelfComponent: React.FC<ZenShelfProps> = ({ onOpenSettings }) => {
     const fileInputRef = useRef<HTMLInputElement>(null);
     const { stickers, selectedStickerId, addSticker, updateSticker, deleteSticker, selectSticker, bringToTop } = useZenShelf();
     const { isEditMode, setIsEditMode } = useDockUI();
+    const { compressPastedImages, dockPosition } = useThemeData();
     const { t } = useLanguage();
     const [batchSelectedStickerIds, setBatchSelectedStickerIds] = useState<string[]>([]);
-    const batchDragStartRef = useRef<Map<string, { x: number; y: number }>>(new Map());
+    const batchDragStartRef = useRef<Map<string, { x: number; y: number; el: HTMLElement | null }>>(new Map());
 
     const [textInputPos, setTextInputPos] = useState<{ x: number; y: number } | null>(null);
     const [contextMenu, setContextMenu] = useState<{
@@ -77,40 +81,133 @@ export const ZenShelf: React.FC<ZenShelfProps> = ({ onOpenSettings }) => {
         stickerId?: string;
     } | null>(null);
 
-    // 响应式缩放的参考宽度（以 1920px 为基准）
-    const REFERENCE_WIDTH = 1920;
-
     const [isRecycleBinOpen, setIsRecycleBinOpen] = useState(false);
 
-    // 用于响应式贴纸尺寸的视口缩放比例
-    const [viewportScale, setViewportScale] = useState(() => window.innerWidth / REFERENCE_WIDTH);
-
-    // 处理窗口调整大小以实现响应式贴纸布局
-    useEffect(() => {
-        const handleResize = () => {
-            setViewportScale(window.innerWidth / REFERENCE_WIDTH);
-        };
-
-        window.addEventListener('resize', handleResize);
-        return () => window.removeEventListener('resize', handleResize);
-    }, []);
-
+    // 舞台等比缩放比例（基于视口与当前内容包围盒弹性适配，绝不修改贴纸原始坐标）
+    const [viewportScale, setViewportScale] = useState(() => {
+        const initial = getViewportScale();
+        setActiveViewportScale(initial);
+        return initial;
+    });
     const [editingSticker, setEditingSticker] = useState<Sticker | null>(null);
     const [isAnyDragging, setIsAnyDragging] = useState(false);
     const textInputRef = useRef<TextInputHandle>(null);
+
+    // 使用 ref 持有最新状态，避免回调因 StickerItem 自定义 memo 比较而读取到旧闭包
+    const stickersRef = useRef(stickers);
+    stickersRef.current = stickers;
+    const batchSelectedIdsRef = useRef(batchSelectedStickerIds);
+    batchSelectedIdsRef.current = batchSelectedStickerIds;
+    const viewportScaleRef = useRef(viewportScale);
+    viewportScaleRef.current = viewportScale;
+    const isAnyDraggingRef = useRef(isAnyDragging);
+    isAnyDraggingRef.current = isAnyDragging;
+    const editingStickerRef = useRef(editingSticker);
+    editingStickerRef.current = editingSticker;
+    const dockPositionRef = useRef(dockPosition);
+    dockPositionRef.current = dockPosition;
+
+    // 测量当前所有贴纸在逻辑坐标系下的包围盒，用于窄窗口防裁切与 Dock/搜索框避让
+    const measureContentBounds = useCallback((currentScale: number): StageContentBounds | null => {
+        const currentStickers = stickersRef.current;
+        if (currentStickers.length === 0 || currentScale <= 0) return null;
+
+        let maxX = 0;
+        let maxY = 0;
+        const items: StageItemBounds[] = [];
+
+        currentStickers.forEach(sticker => {
+            const el = document.querySelector<HTMLElement>(`[data-sticker-id="${sticker.id}"]`);
+            if (!el) return;
+            const rect = el.getBoundingClientRect();
+            if (rect.width <= 0 && rect.height <= 0) return;
+
+            const logicalRight = sticker.x + rect.width / currentScale;
+            const logicalBottom = sticker.y + rect.height / currentScale;
+            if (logicalRight > maxX) maxX = logicalRight;
+            if (logicalBottom > maxY) maxY = logicalBottom;
+            items.push({ x: sticker.x, y: sticker.y, right: logicalRight, bottom: logicalBottom });
+        });
+
+        return items.length > 0 ? { maxX, maxY, items } : null;
+    }, []);
+
+    const syncViewportScale = useCallback(() => {
+        if (isAnyDraggingRef.current || editingStickerRef.current) return;
+        const currentScale = viewportScaleRef.current;
+        const bounds = measureContentBounds(currentScale);
+        const dockZoneEl = document.querySelector<HTMLElement>('[data-ui-zone="bottom"]');
+        const dockRect = dockZoneEl?.getBoundingClientRect() ?? null;
+        const nextScale = getFittedViewportScale(bounds, window.innerWidth, window.innerHeight, {
+            dockRect,
+            dockPosition: dockPositionRef.current,
+        });
+        setActiveViewportScale(nextScale);
+        if (Math.abs(nextScale - currentScale) > 0.002) {
+            viewportScaleRef.current = nextScale;
+            setViewportScale(nextScale);
+        }
+    }, [measureContentBounds]);
+
+    // 贴纸增删改、拖拽结束、切换空间或 Dock 位置变更后同步舞台缩放
+    useLayoutEffect(() => {
+        syncViewportScale();
+    }, [stickers, isAnyDragging, editingSticker, dockPosition, syncViewportScale]);
+
+    // 监听窗口大小与搜索框/Dock 容器尺寸变化：合帧更新舞台等比缩放比例
+    useEffect(() => {
+        let resizeRafId: number | null = null;
+        const scheduleSync = () => {
+            if (resizeRafId !== null) return;
+            resizeRafId = requestAnimationFrame(() => {
+                resizeRafId = null;
+                syncViewportScale();
+            });
+        };
+
+        window.addEventListener('resize', scheduleSync, { passive: true });
+        const dockZoneEl = document.querySelector<HTMLElement>('[data-ui-zone="bottom"]');
+        const dockObserver = typeof ResizeObserver !== 'undefined' && dockZoneEl
+            ? new ResizeObserver(scheduleSync)
+            : null;
+        if (dockObserver && dockZoneEl) {
+            dockObserver.observe(dockZoneEl);
+        }
+
+        return () => {
+            window.removeEventListener('resize', scheduleSync);
+            dockObserver?.disconnect();
+            if (resizeRafId !== null) cancelAnimationFrame(resizeRafId);
+        };
+    }, [syncViewportScale]);
+
+    // 拖拽贴纸或打开文字编辑弹窗时通知背景 WebGL 让出 GPU 预算，保持交互 60/120fps 顺滑
+    useEffect(() => {
+        if (!isAnyDragging && !textInputPos) return;
+        return beginUiInteraction();
+    }, [isAnyDragging, textInputPos]);
 
     const handleStickerDragStart = useCallback(() => {
         setIsAnyDragging(true);
     }, []);
 
+    const batchPreviewRafRef = useRef<number | null>(null);
+    const batchPendingDeltaRef = useRef<{ activeStickerId: string; dx: number; dy: number } | null>(null);
+
     const handleStickerDragEnd = useCallback(() => {
         setIsAnyDragging(false);
+        if (batchPreviewRafRef.current !== null) {
+            cancelAnimationFrame(batchPreviewRafRef.current);
+            batchPreviewRafRef.current = null;
+        }
+        batchPendingDeltaRef.current = null;
+        batchDragStartRef.current.forEach(entry => {
+            if (entry.el) entry.el.style.translate = '';
+        });
         batchDragStartRef.current = new Map();
     }, []);
 
     const toggleBatchSelect = useCallback((sticker: Sticker) => {
-        if (sticker.type !== 'text') return;
-
         setBatchSelectedStickerIds(prev => (
             prev.includes(sticker.id)
                 ? prev.filter(id => id !== sticker.id)
@@ -122,79 +219,120 @@ export const ZenShelf: React.FC<ZenShelfProps> = ({ onOpenSettings }) => {
     const ensureBatchDragStart = useCallback(() => {
         if (batchDragStartRef.current.size > 0) return;
 
+        const selectedSet = new Set(batchSelectedIdsRef.current);
         batchDragStartRef.current = new Map(
-            stickers
-                .filter(sticker => batchSelectedStickerIds.includes(sticker.id))
-                .map(sticker => [sticker.id, { x: sticker.x, y: sticker.y }])
+            stickersRef.current
+                .filter(sticker => selectedSet.has(sticker.id) && !sticker.isPinned)
+                .map(sticker => [
+                    sticker.id,
+                    {
+                        x: sticker.x,
+                        y: sticker.y,
+                        el: document.querySelector<HTMLElement>(`[data-sticker-id="${sticker.id}"]`),
+                    },
+                ])
         );
-    }, [batchSelectedStickerIds, stickers]);
+    }, []);
 
     const previewBatchPosition = useCallback((activeStickerId: string, dx: number, dy: number) => {
-        if (!batchSelectedStickerIds.includes(activeStickerId) || batchSelectedStickerIds.length <= 1) return;
+        const selectedIds = batchSelectedIdsRef.current;
+        if (!selectedIds.includes(activeStickerId) || selectedIds.length <= 1) return;
 
         ensureBatchDragStart();
-        batchSelectedStickerIds.forEach(id => {
-            if (id === activeStickerId) return;
+        batchPendingDeltaRef.current = { activeStickerId, dx, dy };
+        if (batchPreviewRafRef.current !== null) return;
 
-            const startPosition = batchDragStartRef.current.get(id);
-            const stickerEl = document.querySelector<HTMLElement>(`[data-sticker-id="${id}"]`);
-            if (!startPosition || !stickerEl) return;
-
-            stickerEl.style.left = `${(startPosition.x + dx) * viewportScale}px`;
-            stickerEl.style.top = `${(startPosition.y + dy) * viewportScale}px`;
+        batchPreviewRafRef.current = requestAnimationFrame(() => {
+            batchPreviewRafRef.current = null;
+            const pending = batchPendingDeltaRef.current;
+            if (!pending) return;
+            const scale = viewportScaleRef.current;
+            const tx = Math.round(pending.dx * scale);
+            const ty = Math.round(pending.dy * scale);
+            const currentIds = batchSelectedIdsRef.current;
+            currentIds.forEach(id => {
+                if (id === pending.activeStickerId) return;
+                const stickerEl = batchDragStartRef.current.get(id)?.el;
+                if (!stickerEl) return;
+                stickerEl.style.translate = `${tx}px ${ty}px`;
+            });
         });
-    }, [batchSelectedStickerIds, ensureBatchDragStart, viewportScale]);
+    }, [ensureBatchDragStart]);
 
     const commitBatchPosition = useCallback((activeStickerId: string, dx: number, dy: number) => {
-        if (!batchSelectedStickerIds.includes(activeStickerId) || batchSelectedStickerIds.length <= 1) return;
+        const selectedIds = batchSelectedIdsRef.current;
+        if (!selectedIds.includes(activeStickerId) || selectedIds.length <= 1) return;
+
+        if (batchPreviewRafRef.current !== null) {
+            cancelAnimationFrame(batchPreviewRafRef.current);
+            batchPreviewRafRef.current = null;
+        }
+        const visualDx = batchPendingDeltaRef.current?.dx ?? dx;
+        const visualDy = batchPendingDeltaRef.current?.dy ?? dy;
+        batchPendingDeltaRef.current = null;
 
         ensureBatchDragStart();
-        batchSelectedStickerIds.forEach(id => {
+        const scale = viewportScaleRef.current;
+        selectedIds.forEach(id => {
             if (id === activeStickerId) return;
 
-            const startPosition = batchDragStartRef.current.get(id);
-            const stickerEl = document.querySelector<HTMLElement>(`[data-sticker-id="${id}"]`);
-            if (!startPosition || !stickerEl) return;
+            const startEntry = batchDragStartRef.current.get(id);
+            const stickerEl = startEntry?.el ?? document.querySelector<HTMLElement>(`[data-sticker-id="${id}"]`);
+            if (!startEntry || !stickerEl) return;
 
             const nextPosition = {
-                x: startPosition.x + dx,
-                y: startPosition.y + dy,
+                x: startEntry.x + dx,
+                y: startEntry.y + dy,
             };
             const clampedPosition = clampStickerPositionToViewport(
                 nextPosition.x,
                 nextPosition.y,
                 stickerEl,
-                viewportScale
+                scale
             );
-            const needsBounce = Math.abs(clampedPosition.x - nextPosition.x) > 0.1 ||
-                Math.abs(clampedPosition.y - nextPosition.y) > 0.1;
 
             updateSticker(id, {
                 x: clampedPosition.x,
                 y: clampedPosition.y,
             });
 
-            if (needsBounce) {
-                stickerEl.classList.add(styles.bounceBack);
-                stickerEl.style.left = `${clampedPosition.x * viewportScale}px`;
-                stickerEl.style.top = `${clampedPosition.y * viewportScale}px`;
-                window.setTimeout(() => {
-                    stickerEl.classList.remove(styles.bounceBack);
-                }, 350);
+            const finalPxX = Math.round(clampedPosition.x * scale);
+            const finalPxY = Math.round(clampedPosition.y * scale);
+            const droppedPxX = Math.round(startEntry.x * scale) + Math.round(visualDx * scale);
+            const droppedPxY = Math.round(startEntry.y * scale) + Math.round(visualDy * scale);
+            const offsetX = droppedPxX - finalPxX;
+            const offsetY = droppedPxY - finalPxY;
+
+            stickerEl.style.left = `${finalPxX}px`;
+            stickerEl.style.top = `${finalPxY}px`;
+            stickerEl.style.translate = '';
+
+            if (Math.abs(offsetX) > 1 || Math.abs(offsetY) > 1) {
+                stickerEl.animate(
+                    [
+                        { translate: `${offsetX}px ${offsetY}px` },
+                        { translate: '0px 0px' },
+                    ],
+                    {
+                        duration: 350,
+                        easing: 'cubic-bezier(0.34, 1.56, 0.64, 1)',
+                    }
+                );
             }
         });
         setBatchSelectedStickerIds([]);
         batchDragStartRef.current = new Map();
-    }, [batchSelectedStickerIds, ensureBatchDragStart, updateSticker, viewportScale]);
+    }, [ensureBatchDragStart, updateSticker]);
 
     const deleteBatchSelection = useCallback((activeStickerId: string) => {
-        const idsToDelete = batchSelectedStickerIds.includes(activeStickerId)
-            ? batchSelectedStickerIds
+        const selectedIds = batchSelectedIdsRef.current;
+        const idsToDelete = selectedIds.includes(activeStickerId)
+            ? selectedIds
             : [activeStickerId];
 
         idsToDelete.forEach(id => deleteSticker(id));
         setBatchSelectedStickerIds([]);
-    }, [batchSelectedStickerIds, deleteSticker]);
+    }, [deleteSticker]);
 
     const clearAllStickers = useCallback(() => {
         if (stickers.length === 0) return;
@@ -246,7 +384,7 @@ export const ZenShelf: React.FC<ZenShelfProps> = ({ onOpenSettings }) => {
 
         document.addEventListener('contextmenu', handleContextMenu);
         return () => document.removeEventListener('contextmenu', handleContextMenu);
-    }, [stickers]);
+    }, []);
 
     useEffect(() => {
         const handleMouseDown = (e: MouseEvent) => {
@@ -263,8 +401,11 @@ export const ZenShelf: React.FC<ZenShelfProps> = ({ onOpenSettings }) => {
     }, []);
 
     useEffect(() => {
-        const textStickerIds = new Set(stickers.filter(sticker => sticker.type === 'text').map(sticker => sticker.id));
-        setBatchSelectedStickerIds(prev => prev.filter(id => textStickerIds.has(id)));
+        const existingStickerIds = new Set(stickers.map(sticker => sticker.id));
+        setBatchSelectedStickerIds(prev => {
+            const next = prev.filter(id => existingStickerIds.has(id));
+            return next.length === prev.length ? prev : next;
+        });
     }, [stickers]);
 
     // 双击背景以快速添加贴纸
@@ -324,18 +465,28 @@ export const ZenShelf: React.FC<ZenShelfProps> = ({ onOpenSettings }) => {
         if (!file) return;
 
         try {
-            // 压缩为 Blob 并存入 IndexedDB
+            // 画布显示始终使用压缩后的轻量版本以保证渲染流畅；
+            // 当用户关闭压缩（选择保留原图）时，额外将未压缩原始 Blob 存入 originalData 供右键复制原图使用
             const compressedBlob = await compressStickerImageToBlob(file);
+            const originalData = !compressPastedImages && compressedBlob !== file ? file : undefined;
             const id = `${STICKER_IMG_PREFIX}${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-            await db.saveStickerImage({ id, data: compressedBlob });
+            await db.saveStickerImage({
+                id,
+                data: compressedBlob,
+                ...(originalData ? { originalData } : {}),
+            });
 
             // 使用临时 URL 计算图片尺寸
             const url = URL.createObjectURL(compressedBlob);
             const img = new Image();
             img.onload = () => {
                 URL.revokeObjectURL(url);
-                const x = (window.innerWidth / 2 - Math.min(img.width, IMAGE_MAX_WIDTH) / 2) / viewportScale;
-                const y = (window.innerHeight / 2 - (img.height * Math.min(img.width, IMAGE_MAX_WIDTH) / img.width) / 2) / viewportScale;
+                const naturalW = img.width > 0 ? img.width : IMAGE_MAX_WIDTH;
+                const naturalH = img.height > 0 ? img.height : IMAGE_MAX_WIDTH;
+                const renderedW = Math.min(naturalW, IMAGE_MAX_WIDTH) * viewportScale;
+                const renderedH = naturalH * (renderedW / naturalW);
+                const x = (window.innerWidth / 2 - renderedW / 2) / viewportScale;
+                const y = (window.innerHeight / 2 - renderedH / 2) / viewportScale;
                 addSticker({
                     type: 'image',
                     content: id, // 存储 IndexedDB 引用 ID
@@ -352,7 +503,7 @@ export const ZenShelf: React.FC<ZenShelfProps> = ({ onOpenSettings }) => {
         if (fileInputRef.current) {
             fileInputRef.current.value = '';
         }
-    }, [addSticker, viewportScale]);
+    }, [addSticker, compressPastedImages, viewportScale]);
 
     // 处理文本输入提交
     const handleTextSubmit = useCallback((content: string, style?: { color: string; textAlign: 'left' | 'center' | 'right'; fontSize: number }, hasCheckbox?: boolean, linkCard?: LinkCardMetadata, positionOffset = { x: 0, y: 0 }) => {
@@ -426,17 +577,27 @@ export const ZenShelf: React.FC<ZenShelfProps> = ({ onOpenSettings }) => {
                     if (!blob) continue;
 
                     try {
-                        // 压缩为 Blob 并存入 IndexedDB
+                        // 画布显示始终使用压缩后的轻量版本以保证渲染流畅；
+                        // 当用户关闭压缩（选择保留原图）时，额外将未压缩原始 Blob 存入 originalData 供右键复制原图使用
                         const compressedBlob = await compressStickerImageToBlob(blob);
+                        const originalData = !compressPastedImages && compressedBlob !== blob ? blob : undefined;
                         const id = `${STICKER_IMG_PREFIX}${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-                        await db.saveStickerImage({ id, data: compressedBlob });
+                        await db.saveStickerImage({
+                            id,
+                            data: compressedBlob,
+                            ...(originalData ? { originalData } : {}),
+                        });
 
                         const url = URL.createObjectURL(compressedBlob);
                         const img = new Image();
                         img.onload = () => {
                             URL.revokeObjectURL(url);
-                            const x = (window.innerWidth / 2 - Math.min(img.width, IMAGE_MAX_WIDTH) / 2) / viewportScale;
-                            const y = (window.innerHeight / 2 - (img.height * Math.min(img.width, IMAGE_MAX_WIDTH) / img.width) / 2) / viewportScale;
+                            const naturalW = img.width > 0 ? img.width : IMAGE_MAX_WIDTH;
+                            const naturalH = img.height > 0 ? img.height : IMAGE_MAX_WIDTH;
+                            const renderedW = Math.min(naturalW, IMAGE_MAX_WIDTH) * viewportScale;
+                            const renderedH = naturalH * (renderedW / naturalW);
+                            const x = (window.innerWidth / 2 - renderedW / 2) / viewportScale;
+                            const y = (window.innerHeight / 2 - renderedH / 2) / viewportScale;
                             addSticker({
                                 type: 'image',
                                 content: id, // 存储 IndexedDB 引用 ID
@@ -456,7 +617,7 @@ export const ZenShelf: React.FC<ZenShelfProps> = ({ onOpenSettings }) => {
 
         document.addEventListener('paste', handlePaste);
         return () => document.removeEventListener('paste', handlePaste);
-    }, [addSticker, viewportScale]);
+    }, [addSticker, compressPastedImages, viewportScale]);
 
     return (
         <div
@@ -499,6 +660,7 @@ export const ZenShelf: React.FC<ZenShelfProps> = ({ onOpenSettings }) => {
                         }}
                         onDragStart={handleStickerDragStart}
                         onDragEnd={handleStickerDragEnd}
+                        onContentSizeReady={syncViewportScale}
                     />
                 ))}
 
@@ -567,10 +729,15 @@ export const ZenShelf: React.FC<ZenShelfProps> = ({ onOpenSettings }) => {
                         onCopyImage={async () => {
                             if (activeContextMenuSticker && activeContextMenuSticker.type === 'image') {
                                 try {
-                                    // 从 IndexedDB 获取图片 Blob
+                                    if (activeContextMenuSticker.content.startsWith('data:')) {
+                                        const response = await fetch(activeContextMenuSticker.content);
+                                        await copyBlobToClipboard(await response.blob());
+                                        return;
+                                    }
+                                    // 从 IndexedDB 获取图片 Blob：若保留了未压缩原图则优先复制原图
                                     const item = await db.getStickerImage(activeContextMenuSticker.content);
                                     if (item) {
-                                        await copyBlobToClipboard(item.data);
+                                        await copyBlobToClipboard(item.originalData ?? item.data);
                                     }
                                 } catch (error) {
                                     console.error('Failed to copy image:', error);
@@ -640,3 +807,5 @@ export const ZenShelf: React.FC<ZenShelfProps> = ({ onOpenSettings }) => {
         </div>
     );
 };
+
+export const ZenShelf = React.memo(ZenShelfComponent);

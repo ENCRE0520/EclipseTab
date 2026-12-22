@@ -10,9 +10,10 @@ import {
     renderBackgroundSnapshotSync,
     type BackgroundSnapshotInput,
 } from '@/features/theme/utils/distortionWave';
+import { setWaveTransitioning } from '@/features/theme/utils/bgPerfMode';
 import { GlobeTexture } from './GlobeTexture';
-import { CloudSkyEffect } from './CloudSkyEffect';
-import { CloudSeaEffect } from './CloudSeaEffect';
+import { CloudSkyEffect, prewarmCloudSkyNoise } from './CloudSkyEffect';
+import { CloudSeaEffect, prewarmCloudSeaNoise } from './CloudSeaEffect';
 import styles from './Background.module.css';
 
 // 辅助函数：从背景值中提取 URL
@@ -69,7 +70,7 @@ const waitForCloudCanvas = async (
     }
 };
 
-export const Background: React.FC = () => {
+export const Background: React.FC = React.memo(() => {
     const {
         theme,
         gradientId,
@@ -190,21 +191,41 @@ export const Background: React.FC = () => {
         backgroundBlendMode,
     ]);
 
-    // 初始化并空闲预热 WebGL 2 引擎，避免首次切换编译着色器卡顿
+    // 初始化并空闲预热 WebGL 2 引擎及云朵/云海噪点纹理，消除首次切换时的主线程卡顿
     React.useEffect(() => {
         const canvas = waveCanvasRef.current;
         if (!canvas) return;
         const engine = new DistortionWaveEngine(canvas);
         waveEngineRef.current = engine;
 
+        let cancelled = false;
         const prewarmTimer = window.setTimeout(() => {
-            if (!prefersReducedMotion()) {
+            if (!cancelled && !prefersReducedMotion()) {
                 engine.init();
             }
         }, 120);
 
+        const scheduleIdle = (cb: () => void, delayMs: number): number => {
+            return window.setTimeout(() => {
+                if (cancelled) return;
+                const ric = (window as Window & { requestIdleCallback?: (fn: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
+                if (typeof ric === 'function') {
+                    ric(() => { if (!cancelled) cb(); }, { timeout: 2500 });
+                } else {
+                    cb();
+                }
+            }, delayMs);
+        };
+
+        const skyNoiseTimer = scheduleIdle(prewarmCloudSkyNoise, 500);
+        const seaNoiseTimer = scheduleIdle(prewarmCloudSeaNoise, 1100);
+
         return () => {
+            cancelled = true;
             window.clearTimeout(prewarmTimer);
+            window.clearTimeout(skyNoiseTimer);
+            window.clearTimeout(seaNoiseTimer);
+            setWaveTransitioning(false);
             flushThemeDomSync();
             engine.destroy();
             waveEngineRef.current = null;
@@ -510,6 +531,7 @@ export const Background: React.FC = () => {
 
         useWaveModeRef.current = true;
         isWavePendingRef.current = true;
+        setWaveTransitioning(true);
         beginThemeDomHold();
         const seq = ++transitionSeqRef.current;
 
@@ -566,6 +588,7 @@ export const Background: React.FC = () => {
                 prevSnapshotCanvasRef.current = nextCanvas;
                 useWaveModeRef.current = false;
                 isWavePendingRef.current = false;
+                setWaveTransitioning(false);
                 flushThemeDomSync();
                 hideWaveCanvasSync();
                 return;
@@ -611,6 +634,7 @@ export const Background: React.FC = () => {
                     prevSnapshotCanvasRef.current = nextCanvas;
                     useWaveModeRef.current = false;
                     isWavePendingRef.current = false;
+                    setWaveTransitioning(false);
                     flushThemeDomSync();
                     hideWaveCanvasSync();
                 },
@@ -620,6 +644,7 @@ export const Background: React.FC = () => {
                 prevSnapshotCanvasRef.current = nextCanvas;
                 useWaveModeRef.current = false;
                 isWavePendingRef.current = false;
+                setWaveTransitioning(false);
                 flushThemeDomSync();
                 hideWaveCanvasSync();
             }
@@ -755,4 +780,5 @@ export const Background: React.FC = () => {
             />
         </div>
     );
-};
+});
+Background.displayName = 'Background';

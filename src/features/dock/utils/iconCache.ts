@@ -164,11 +164,25 @@ export const resolveRemoteIconUrl = async (iconUrl: string): Promise<string> => 
 };
 
 /**
- * 批量预加载多个域名的图标（用于初始化时优化）
+ * 批量预加载多个域名的图标（用于初始化时优化，单次 IndexedDB 事务完成）
  */
 export const prefetchIcons = async (domains: string[]): Promise<void> => {
-  const uniqueDomains = [...new Set(domains)];
-  await Promise.allSettled(uniqueDomains.map(d => resolveIconUrl(d)));
+  const uncachedDomains = [...new Set(domains)].filter(
+    d => !objectURLCache.has(d) && !pendingLoads.has(d)
+  );
+  if (uncachedDomains.length === 0) return;
+
+  try {
+    const items = await db.getFavicons(uncachedDomains);
+    items.forEach((item, domain) => {
+      if (item.data && !objectURLCache.has(domain)) {
+        objectURLCache.set(domain, URL.createObjectURL(item.data));
+      }
+    });
+  } catch {
+    // 批量读取失败时回退到逐个解析
+    await Promise.allSettled(uncachedDomains.map(d => resolveIconUrl(d)));
+  }
 };
 
 /**

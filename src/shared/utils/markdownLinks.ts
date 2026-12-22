@@ -15,16 +15,21 @@ const PLAIN_DOMAIN_REGEX = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?
 export function parseMarkdownLinks(text: string): ParsedLink[] {
     const links: ParsedLink[] = [];
     let match: RegExpExecArray | null;
+    ANY_SUPPORTED_LINK_REGEX.lastIndex = 0;
 
-    while ((match = ANY_SUPPORTED_LINK_REGEX.exec(text)) !== null) {
-        const isStoredMarkdown = match[1] !== undefined && match[2] !== undefined;
+    try {
+        while ((match = ANY_SUPPORTED_LINK_REGEX.exec(text)) !== null) {
+            const isStoredMarkdown = match[1] !== undefined && match[2] !== undefined;
 
-        links.push({
-            text: isStoredMarkdown ? match[1] : match[3],
-            url: isStoredMarkdown ? match[2] : match[4],
-            startIndex: match.index,
-            endIndex: match.index + match[0].length,
-        });
+            links.push({
+                text: isStoredMarkdown ? match[1] : match[3],
+                url: isStoredMarkdown ? match[2] : match[4],
+                startIndex: match.index,
+                endIndex: match.index + match[0].length,
+            });
+        }
+    } finally {
+        ANY_SUPPORTED_LINK_REGEX.lastIndex = 0;
     }
 
     return links;

@@ -224,7 +224,7 @@ export const useDragAndDrop = ({
                 const bounds = el.getBoundingClientRect();
                 const transform = getComputedStyle(el).transform;
                 const translation = transform === 'none' ? 0 : new DOMMatrix(transform).m41;
-                const scale = bounds.width / el.offsetWidth;
+                const scale = el.offsetWidth > 0 ? bounds.width / el.offsetWidth : 1;
                 const rect = new DOMRect(bounds.left - translation * scale, bounds.top, bounds.width, bounds.height);
                 return [{ id: item.id, index, rect, centerX: rect.left + rect.width / 2, centerY: rect.top + rect.height / 2 }];
             });
@@ -611,6 +611,18 @@ export const useDragAndDrop = ({
     // 优化 3: 使用 useMemo 缓存 transform 计算
     // ========================================================================
 
+    // 缓存 --icon-size CSS 变量，避免每次占位符变化时在 useMemo 内触发 getComputedStyle 强制重排
+    const cachedIconSizeRef = useRef<number>(64);
+    useEffect(() => {
+        const readIconSize = () => {
+            const parsed = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--icon-size'));
+            cachedIconSizeRef.current = Number.isFinite(parsed) && parsed > 0 ? parsed : 64;
+        };
+        readIconSize();
+        window.addEventListener('resize', readIconSize, { passive: true });
+        return () => window.removeEventListener('resize', readIconSize);
+    }, []);
+
     /** 预计算所有项目的 transform 值，避免每个项目渲染时重复计算 */
     const itemTransforms = useMemo(() => {
         const targetSlot = dragTarget === 'dock' ? placeholderIndex : null;
@@ -626,7 +638,7 @@ export const useDragAndDrop = ({
             : (externalDragItem ? -1 : dragState.originalIndex);
         const isDragging = dragState.isDragging || dragState.isAnimatingReturn;
 
-        const iconSize = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--icon-size')) || 64;
+        const iconSize = cachedIconSizeRef.current;
         const transforms = items.map((_, index) => {
             const transform = strategy.calculateTransform(
                 index,
@@ -663,6 +675,12 @@ export const useDragAndDrop = ({
         return itemTransforms[index] ?? 0;
     }, [itemTransforms]);
 
+    // 使用 ref 保存最新 handler，确保组件卸载时精确移除当前绑定的监听器
+    const latestMoveRef = useRef(handleMouseMove);
+    latestMoveRef.current = handleMouseMove;
+    const latestUpRef = useRef(handleMouseUp);
+    latestUpRef.current = handleMouseUp;
+
     // 组件卸载时清理
     useEffect(() => {
         return () => {
@@ -670,9 +688,9 @@ export const useDragAndDrop = ({
             if (rafIdRef.current !== null) {
                 cancelAnimationFrame(rafIdRef.current);
             }
-            cleanupDragListeners(handleMouseMove, handleMouseUp);
+            cleanupDragListeners(latestMoveRef.current, latestUpRef.current);
         };
-    }, []);
+    }, [cleanupDragListeners]);
 
     return {
         dragState,

@@ -428,8 +428,32 @@
     filter: drop-shadow(var(--shadow-sticker-drag));
 }
 
-/* Shift 多选中的文字贴纸使用按下态投影 */
+/* Shift 多选中的贴纸（文字 / 图片 / 小组件）统一使用按下态投影 */
 .stickerText.batchSelected {
+    filter: drop-shadow(var(--shadow-sticker-drag));
+}
+
+.sticker.batchSelected .productivityWidgetContainer [data-widget-frame]::before {
+    box-shadow: var(--shadow-sticker-drag);
+}
+
+.sticker.batchSelected .analogWidgetContainer .analogClockWidget::before {
+    box-shadow: var(--shadow-sticker-drag);
+}
+
+.sticker.batchSelected .digitalWidgetContainer .clockWidget::before {
+    box-shadow: var(--shadow-sticker-drag);
+}
+
+.sticker.batchSelected .widgetContainer:not(.productivityWidgetContainer):not(.analogWidgetContainer):not(.digitalWidgetContainer) {
+    filter: drop-shadow(var(--shadow-sticker-drag));
+}
+
+.sticker.batchSelected .imageSticker:not(.svgSticker) {
+    filter: drop-shadow(var(--shadow-sticker-drag));
+}
+
+.sticker.batchSelected .imageContainer.svgStickerWrapper {
     filter: drop-shadow(var(--shadow-sticker-drag));
 }
 
@@ -515,7 +539,7 @@
 /* ===== 文字贴纸 ===== */
 
 .textSticker {
-    padding: var(--spacing-padding-medium) var(--spacing-padding-large);
+    padding: calc(var(--spacing-padding-medium) * var(--sticker-viewport-scale, 1)) calc(var(--spacing-padding-large) * var(--sticker-viewport-scale, 1));
     background: transparent;
     font-family: var(--font-family);
     font-size: var(--font-size-sticker);
@@ -525,7 +549,7 @@
     /* 紧凑字间距 (0.9 效果) */
     letter-spacing: var(--letter-spacing-tight);
     white-space: pre;
-    min-width: 60px;
+    min-width: calc(60px * var(--sticker-viewport-scale, 1));
     /* Firefox 文本渲染优化 */
     text-rendering: geometricPrecision;
     -moz-text-size-adjust: none;
@@ -558,10 +582,10 @@
 }
 
 .linkCardSticker {
-    width: 292px;
-    height: 170px;
+    width: calc(292px * var(--sticker-viewport-scale, 1));
+    height: calc(170px * var(--sticker-viewport-scale, 1));
     overflow: hidden;
-    border-radius: 14px;
+    border-radius: calc(14px * var(--sticker-viewport-scale, 1));
     background: var(--white);
     border: 1px solid color-mix(in srgb, var(--color-border) 76%, transparent);
     transition: background-color var(--transition-theme), border-color var(--transition-theme);
@@ -580,24 +604,24 @@
 
 .linkCardImage {
     width: 100%;
-    height: 92px;
+    height: calc(92px * var(--sticker-viewport-scale, 1));
     display: block;
     object-fit: cover;
     background: var(--white);
 }
 
 .linkCardContent {
-    height: 78px;
-    padding: 9px 11px;
+    height: calc(78px * var(--sticker-viewport-scale, 1));
+    padding: calc(9px * var(--sticker-viewport-scale, 1)) calc(11px * var(--sticker-viewport-scale, 1));
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
-    gap: 7px;
+    gap: calc(7px * var(--sticker-viewport-scale, 1));
 }
 
 .linkCardSticker.noImage .linkCardContent {
     height: auto;
-    padding: 10px 11px;
+    padding: calc(10px * var(--sticker-viewport-scale, 1)) calc(11px * var(--sticker-viewport-scale, 1));
 }
 
 .linkCardTitle,
@@ -613,7 +637,7 @@
 
 .linkCardTitle {
     color: var(--color-text-primary);
-    font-size: var(--font-size-title);
+    font-size: calc(var(--font-size-title) * var(--sticker-viewport-scale, 1));
     font-weight: var(--font-weight-bold);
     line-height: 1.28;
     -webkit-line-clamp: 2;
@@ -622,7 +646,7 @@
 
 .linkCardSubtitle {
     color: var(--color-text-secondary);
-    font-size: var(--font-size-label);
+    font-size: calc(var(--font-size-label) * var(--sticker-viewport-scale, 1));
     font-weight: var(--font-weight-medium);
     line-height: 1.35;
     -webkit-line-clamp: 1;
@@ -1256,8 +1280,8 @@
 
 /* 可编辑的贴纸预览 */
 .stickerPreviewInput {
-    min-width: 60px;
-    padding: var(--spacing-padding-medium) var(--spacing-padding-large);
+    min-width: calc(60px * var(--sticker-viewport-scale, 1));
+    padding: calc(var(--spacing-padding-medium) * var(--sticker-viewport-scale, 1)) calc(var(--spacing-padding-large) * var(--sticker-viewport-scale, 1));
     background: transparent;
     font-family: var(--font-family);
     font-size: inherit;
@@ -2259,14 +2283,14 @@
 .textStickerCheckbox {
     position: absolute;
     top: 50%;
-    right: calc(100% - 10px);
+    right: calc(100% - 10px * var(--sticker-viewport-scale, 1));
     transform: translateY(-50%);
     z-index: var(--z-canvas);
-    width: var(--control-height-sm);
-    height: var(--control-height-sm);
+    width: calc(var(--control-height-sm) * var(--sticker-viewport-scale, 1));
+    height: calc(var(--control-height-sm) * var(--sticker-viewport-scale, 1));
     box-sizing: border-box;
     border-radius: 50%;
-    border: 8px solid var(--color-sticker-stroke, var(--white));
+    border: calc(8px * var(--sticker-viewport-scale, 1)) solid var(--color-sticker-stroke, var(--white));
     background: transparent;
     cursor: pointer;
     display: flex;
@@ -2280,7 +2304,7 @@
 
 /* 卡片样式时，避免复选框和卡片重叠 */
 .hasLinkCard .textStickerCheckbox {
-    right: calc(100% + 4px);
+    right: calc(100% + 4px * var(--sticker-viewport-scale, 1));
 }
 
 /* 区分选中状态的复选框 */
@@ -2382,7 +2406,7 @@
 /* @supports: superellipse(1.5) 浏览器使用放大圆角 */
 @supports (corner-shape: superellipse(1.5)) {
   .linkCardSticker {
-    border-radius: 21px;
+    border-radius: calc(21px * var(--sticker-viewport-scale, 1));
   }
   .highlightBackground {
     border-radius: var(--radius-extrasmall);

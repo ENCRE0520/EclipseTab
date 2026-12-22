@@ -157,6 +157,31 @@ const getTickPath = (index: number, dimensions: TickDimensions, shape: ClockShap
     return getRoundedPolygonPath(points, halfWidth);
 };
 
+interface TickDescriptor {
+    index: number;
+    isMajor: boolean;
+    path: string;
+}
+
+const tickPathsCache = new Map<string, TickDescriptor[]>();
+
+const getCachedTicks = (shape: ClockShape, cornerRadius: number): TickDescriptor[] => {
+    const key = `${shape}:${cornerRadius}`;
+    const cached = tickPathsCache.get(key);
+    if (cached) return cached;
+
+    const computed = Array.from({ length: 60 }, (_, index) => {
+        const isMajor = index % 5 === 0;
+        const dimensions = isMajor
+            ? { width: 3, innerDepth: 14 }
+            : { width: 2, innerDepth: 8 + getCornerTickExtension(index, shape, cornerRadius) };
+
+        return { index, isMajor, path: getTickPath(index, dimensions, shape, cornerRadius) };
+    });
+    tickPathsCache.set(key, computed);
+    return computed;
+};
+
 interface AnalogClockWidgetProps {
     scale?: number;
     shape?: ClockShape;
@@ -164,7 +189,7 @@ interface AnalogClockWidgetProps {
     preview?: boolean;
 }
 
-export const AnalogClockWidget: React.FC<AnalogClockWidgetProps> = ({
+export const AnalogClockWidget: React.FC<AnalogClockWidgetProps> = React.memo(({
     scale = 1,
     shape = 'circle',
     cornerRadius = ANALOG_CLOCK_WIDGET_CORNER_RADIUS,
@@ -174,14 +199,7 @@ export const AnalogClockWidget: React.FC<AnalogClockWidgetProps> = ({
     const now = useWidgetNow(1000, preview);
     const hands = getClockHands(now);
     const time = formatTime(now);
-    const ticks = useMemo(() => Array.from({ length: 60 }, (_, index) => {
-        const isMajor = index % 5 === 0;
-        const dimensions = isMajor
-            ? { width: 3, innerDepth: 14 }
-            : { width: 2, innerDepth: 8 + getCornerTickExtension(index, shape, cornerRadius) };
-
-        return { index, isMajor, path: getTickPath(index, dimensions, shape, cornerRadius) };
-    }), [shape, cornerRadius]);
+    const ticks = useMemo(() => getCachedTicks(shape, cornerRadius), [shape, cornerRadius]);
 
     const size = Math.round(ANALOG_CLOCK_WIDGET_SIZE * scale);
     const renderedScale = size / ANALOG_CLOCK_WIDGET_SIZE;
@@ -231,4 +249,5 @@ export const AnalogClockWidget: React.FC<AnalogClockWidgetProps> = ({
             </div>
         </div>
     );
-};
+});
+AnalogClockWidget.displayName = 'AnalogClockWidget';

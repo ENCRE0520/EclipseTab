@@ -119,19 +119,31 @@ const generateVideoThumbnail = async (file: File | Blob): Promise<Blob> => {
     return new Promise((resolve, reject) => {
         const video = document.createElement('video');
         const url = URL.createObjectURL(file);
+        let settled = false;
+
+        const cleanup = () => {
+            clearTimeout(timeout);
+            video.onseeked = null;
+            video.onloadedmetadata = null;
+            video.oncanplay = null;
+            video.onerror = null;
+            video.pause();
+            video.removeAttribute('src');
+            video.load();
+            URL.revokeObjectURL(url);
+        };
 
         // 10 秒超时，避免 promise 永远不 resolve
         const timeout = setTimeout(() => {
+            if (settled) return;
+            settled = true;
             cleanup();
             reject(new Error('Video thumbnail generation timed out'));
         }, 10000);
 
-        const cleanup = () => {
-            clearTimeout(timeout);
-            URL.revokeObjectURL(url);
-        };
-
         const captureFrame = () => {
+            if (settled) return;
+            settled = true;
             const canvas = document.createElement('canvas');
             const targetSize = 200;
             canvas.width = targetSize;
@@ -188,13 +200,15 @@ const generateVideoThumbnail = async (file: File | Blob): Promise<Blob> => {
             if (seekTime === 0 && video.currentTime === 0) {
                 // 已经在第 0 帧，不会触发 onseeked，直接截帧
                 // 但需要等帧数据就绪
-                video.oncanplay = () => captureFrame();
+                video.oncanplay = captureFrame;
             } else {
                 video.currentTime = seekTime;
             }
         };
 
         video.onerror = () => {
+            if (settled) return;
+            settled = true;
             cleanup();
             reject(new Error('Failed to load video for thumbnail'));
         };
@@ -264,7 +278,7 @@ export const useWallpaperStorage = (): UseWallpaperStorageReturn => {
                 ]);
             }
 
-            const id = `wallpaper_${Date.now()}`;
+            const id = `wallpaper_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
             const item: WallpaperItem = {
                 id,

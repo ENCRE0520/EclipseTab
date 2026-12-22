@@ -7,16 +7,16 @@ import { db } from '@/shared/utils/db';
 const SAVE_DEBOUNCE_MS = 500;
 
 // ============================================================================
-// Context 类型定义
+// Context 类型定义（拆分 Data 与 Actions，避免仅调用操作的小组件随贴纸移动重渲染）
 // ============================================================================
 
-interface ZenShelfContextType {
-    // 状态
+interface ZenShelfDataContextType {
     stickers: Sticker[];
     deletedStickers: Sticker[];
     selectedStickerId: string | null;
+}
 
-    // 操作
+interface ZenShelfActionsContextType {
     addSticker: (input: StickerInput) => void;
     updateSticker: (id: string, updates: Partial<Sticker>) => void;
     deleteSticker: (id: string) => void;
@@ -27,7 +27,10 @@ interface ZenShelfContextType {
     clearRecycleBin: () => void;
 }
 
-const ZenShelfContext = createContext<ZenShelfContextType | undefined>(undefined);
+type ZenShelfContextType = ZenShelfDataContextType & ZenShelfActionsContextType;
+
+const ZenShelfDataContext = createContext<ZenShelfDataContextType | undefined>(undefined);
+const ZenShelfActionsContext = createContext<ZenShelfActionsContextType | undefined>(undefined);
 
 // ============================================================================
 // 辅助函数
@@ -50,8 +53,16 @@ export const ZenShelfProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const [deletedStickers, setDeletedStickers] = useState<Sticker[]>(() => storage.getDeletedStickers());
     const [selectedStickerId, setSelectedStickerId] = useState<string | null>(null);
 
+    // 同步 refs（避免在 setState updater 内触发跨状态副作用，兼容 React 18 StrictMode）
+    const stickersRef = useRef<Sticker[]>(stickers);
+    stickersRef.current = stickers;
+    const deletedStickersRef = useRef<Sticker[]>(deletedStickers);
+    deletedStickersRef.current = deletedStickers;
+
     // 防抖保存 refs
     const deletedStickersSaveTimeoutRef = useRef<number>();
+    const hasPendingDeletedSaveRef = useRef(false);
+    const isInitialDeletedMountRef = useRef(true);
 
     // Commit before the user can close/reload the tab after starting a timer.
     // Dragging is already committed on release; ticking never writes sticker state.
@@ -63,19 +74,27 @@ export const ZenShelfProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         const receiveStickers = (event: StorageEvent) => {
             if (event.storageArea === localStorage && event.key === 'EclipseTab_stickers') {
                 setStickers(storage.getStickers());
+            } else if (event.storageArea === localStorage && event.key === 'EclipseTab_deletedStickers') {
+                setDeletedStickers(storage.getDeletedStickers());
             }
         };
         window.addEventListener('storage', receiveStickers);
         return () => window.removeEventListener('storage', receiveStickers);
     }, []);
 
-    // 持久化：deletedStickers 变化时防抖保存到 localStorage
+    // 持久化：deletedStickers 变化时防抖保存到 localStorage，并在页面隐藏/卸载前立即刷盘
     useEffect(() => {
+        if (isInitialDeletedMountRef.current) {
+            isInitialDeletedMountRef.current = false;
+            return;
+        }
+        hasPendingDeletedSaveRef.current = true;
         if (deletedStickersSaveTimeoutRef.current) {
             clearTimeout(deletedStickersSaveTimeoutRef.current);
         }
         deletedStickersSaveTimeoutRef.current = window.setTimeout(() => {
-            storage.saveDeletedStickers(deletedStickers);
+            hasPendingDeletedSaveRef.current = false;
+            storage.saveDeletedStickers(deletedStickersRef.current);
         }, SAVE_DEBOUNCE_MS);
 
         return () => {
@@ -84,6 +103,25 @@ export const ZenShelfProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             }
         };
     }, [deletedStickers]);
+
+    useEffect(() => {
+        const flushDeletedStickers = () => {
+            if (!hasPendingDeletedSaveRef.current) return;
+            hasPendingDeletedSaveRef.current = false;
+            if (deletedStickersSaveTimeoutRef.current) {
+                clearTimeout(deletedStickersSaveTimeoutRef.current);
+                deletedStickersSaveTimeoutRef.current = undefined;
+            }
+            storage.saveDeletedStickers(deletedStickersRef.current);
+        };
+        window.addEventListener('pagehide', flushDeletedStickers);
+        window.addEventListener('beforeunload', flushDeletedStickers);
+        return () => {
+            window.removeEventListener('pagehide', flushDeletedStickers);
+            window.removeEventListener('beforeunload', flushDeletedStickers);
+            flushDeletedStickers();
+        };
+    }, []);
 
     // ========================================================================
     // 数据迁移：将旧的 base64 图片贴纸迁移到 IndexedDB
@@ -164,29 +202,27 @@ export const ZenShelfProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }, []);
 
     const deleteSticker = useCallback((id: string) => {
-        setStickers(prev => {
-            const stickerToDelete = prev.find(s => s.id === id);
+        const stickerToDelete = stickersRef.current.find(s => s.id === id);
+        if (!stickerToDelete) return;
 
-            if (stickerToDelete) {
-                setDeletedStickers(prevDeleted => {
-                    const newDeleted = [stickerToDelete, ...prevDeleted];
-                    // Limit to 30 items
-                    if (newDeleted.length > 30) {
-                        // 清理被截断的贴纸的 IndexedDB 图片数据
-                        const truncated = newDeleted.slice(30);
-                        const imageIds = truncated
-                            .filter(s => s.type === 'image' && !s.content.startsWith('data:'))
-                            .map(s => s.content);
-                        if (imageIds.length > 0) {
-                            db.removeStickerImages(imageIds).catch(console.error);
-                        }
-                        return newDeleted.slice(0, 30);
-                    }
-                    return newDeleted;
-                });
+        setStickers(prev => prev.filter(sticker => sticker.id !== id));
+
+        setDeletedStickers(prevDeleted => {
+            if (prevDeleted.some(s => s.id === stickerToDelete.id)) return prevDeleted;
+            const newDeleted = [stickerToDelete, ...prevDeleted];
+            // Limit to 30 items
+            if (newDeleted.length > 30) {
+                // 清理被截断的贴纸的 IndexedDB 图片数据
+                const truncated = newDeleted.slice(30);
+                const imageIds = truncated
+                    .filter(s => s.type === 'image' && !s.content.startsWith('data:'))
+                    .map(s => s.content);
+                if (imageIds.length > 0) {
+                    db.removeStickerImages(imageIds).catch(console.error);
+                }
+                return newDeleted.slice(0, 30);
             }
-
-            return prev.filter(sticker => sticker.id !== id);
+            return newDeleted;
         });
 
         // 如果删除的是选中的贴纸，取消选中
@@ -197,44 +233,47 @@ export const ZenShelfProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         // Remove from deleted
         setDeletedStickers(prev => prev.filter(s => s.id !== stickerToRestore.id));
 
-        // Add back to active stickers
+        // Add back to active stickers (防止重复恢复相同 ID)
         setStickers(prev => {
-            // Recalculate zIndex to be on top
+            if (prev.some(s => s.id === stickerToRestore.id)) return prev;
             const maxZ = Math.max(...prev.map(s => s.zIndex || 1), 0);
             return [...prev, { ...stickerToRestore, zIndex: maxZ + 1 }];
         });
     }, []);
 
     const permanentlyDeleteSticker = useCallback((id: string) => {
-        setDeletedStickers(prev => {
-            const sticker = prev.find(s => s.id === id);
-            // 清理 IndexedDB 中的图片数据
-            if (sticker && sticker.type === 'image' && !sticker.content.startsWith('data:')) {
-                db.removeStickerImage(sticker.content).catch(console.error);
-            }
-            return prev.filter(s => s.id !== id);
-        });
+        const sticker = deletedStickersRef.current.find(s => s.id === id);
+        if (sticker && sticker.type === 'image' && !sticker.content.startsWith('data:')) {
+            db.removeStickerImage(sticker.content).catch(console.error);
+        }
+        setDeletedStickers(prev => prev.filter(s => s.id !== id));
     }, []);
 
     const clearRecycleBin = useCallback(() => {
-        setDeletedStickers(prev => {
-            // 清理所有图片贴纸的 IndexedDB 数据
-            const imageIds = prev
-                .filter(s => s.type === 'image' && !s.content.startsWith('data:'))
-                .map(s => s.content);
-            if (imageIds.length > 0) {
-                db.removeStickerImages(imageIds).catch(console.error);
-            }
-            return [];
-        });
+        const imageIds = deletedStickersRef.current
+            .filter(s => s.type === 'image' && !s.content.startsWith('data:'))
+            .map(s => s.content);
+        if (imageIds.length > 0) {
+            db.removeStickerImages(imageIds).catch(console.error);
+        }
+        setDeletedStickers([]);
     }, []);
 
     const bringToTop = useCallback((id: string) => {
         setStickers(prev => {
-            // 计算当前最大 zIndex
-            const maxZ = Math.max(...prev.map(s => s.zIndex || 1), 0);
+            const target = prev.find(s => s.id === id);
+            if (!target) return prev;
+            const targetZ = target.zIndex || 1;
+            let maxOtherZ = 0;
+            for (let i = 0; i < prev.length; i++) {
+                if (prev[i].id === id) continue;
+                const z = prev[i].zIndex || 1;
+                if (z > maxOtherZ) maxOtherZ = z;
+            }
+            // 已严格位于最顶层时直接返回原引用，避免无意义重渲染和同步 localStorage 写入
+            if (targetZ > maxOtherZ) return prev;
             return prev.map(sticker =>
-                sticker.id === id ? { ...sticker, zIndex: maxZ + 1 } : sticker
+                sticker.id === id ? { ...sticker, zIndex: maxOtherZ + 1 } : sticker
             );
         });
     }, []);
@@ -243,15 +282,17 @@ export const ZenShelfProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setSelectedStickerId(id);
     }, []);
 
-
     // ========================================================================
     // Context 值
     // ========================================================================
 
-    const contextValue: ZenShelfContextType = useMemo(() => ({
+    const dataValue: ZenShelfDataContextType = useMemo(() => ({
         stickers,
         deletedStickers,
         selectedStickerId,
+    }), [stickers, deletedStickers, selectedStickerId]);
+
+    const actionsValue: ZenShelfActionsContextType = useMemo(() => ({
         addSticker,
         updateSticker,
         deleteSticker,
@@ -261,9 +302,6 @@ export const ZenShelfProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         selectSticker,
         bringToTop,
     }), [
-        stickers,
-        deletedStickers,
-        selectedStickerId,
         addSticker,
         updateSticker,
         deleteSticker,
@@ -275,23 +313,39 @@ export const ZenShelfProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     ]);
 
     return (
-        <ZenShelfContext.Provider value={contextValue}>
-            {children}
-        </ZenShelfContext.Provider>
+        <ZenShelfDataContext.Provider value={dataValue}>
+            <ZenShelfActionsContext.Provider value={actionsValue}>
+                {children}
+            </ZenShelfActionsContext.Provider>
+        </ZenShelfDataContext.Provider>
     );
 };
 
 // ============================================================================
-// Hook
+// Hooks
 // ============================================================================
 
-/**
- * 获取 Zen Shelf 上下文
- */
-export const useZenShelf = (): ZenShelfContextType => {
-    const context = useContext(ZenShelfContext);
+export const useZenShelfData = (): ZenShelfDataContextType => {
+    const context = useContext(ZenShelfDataContext);
     if (context === undefined) {
-        throw new Error('useZenShelf must be used within a ZenShelfProvider');
+        throw new Error('useZenShelfData must be used within a ZenShelfProvider');
     }
     return context;
+};
+
+export const useZenShelfActions = (): ZenShelfActionsContextType => {
+    const context = useContext(ZenShelfActionsContext);
+    if (context === undefined) {
+        throw new Error('useZenShelfActions must be used within a ZenShelfProvider');
+    }
+    return context;
+};
+
+/**
+ * 获取 Zen Shelf 上下文（兼容层）
+ */
+export const useZenShelf = (): ZenShelfContextType => {
+    const data = useZenShelfData();
+    const actions = useZenShelfActions();
+    return useMemo(() => ({ ...data, ...actions }), [data, actions]);
 };

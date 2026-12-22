@@ -1,5 +1,6 @@
+import React from 'react';
 import { Sticker } from '@/features/shelf/types/sticker';
-import { useZenShelf } from '@/features/shelf/context/ZenShelfContext';
+import { useZenShelfActions } from '@/features/shelf/context/ZenShelfContext';
 import { CalendarWidget } from './CalendarWidget';
 import { DateClockWidget } from './DateClockWidget';
 import { FlipClockWidget } from './FlipClockWidget';
@@ -9,10 +10,10 @@ import { FocusWidget } from './FocusWidget';
 import { CountdownWidget } from './CountdownWidget';
 import { CoinWidget } from './CoinWidget';
 
-export function ProductivityWidget({ sticker, preview = false, scale = sticker.scale || 1, shakeClockRef }: {
+export const ProductivityWidget = React.memo(function ProductivityWidget({ sticker, preview = false, scale = sticker.scale || 1, shakeClockRef }: {
     sticker: Sticker; preview?: boolean; scale?: number; shakeClockRef?: React.Ref<ShakeClockHandle>;
 }) {
-    const { updateSticker } = useZenShelf();
+    const { updateSticker } = useZenShelfActions();
     if (sticker.widgetType === 'dateClock') return <DateClockWidget scale={scale} preview={preview} />;
     if (sticker.widgetType === 'flipClock') return <FlipClockWidget scale={scale} preview={preview} />;
     if (sticker.widgetType === 'shakeClock') return <ShakeClockWidget ref={shakeClockRef} scale={scale} preview={preview} />;
@@ -24,4 +25,4 @@ export function ProductivityWidget({ sticker, preview = false, scale = sticker.s
         onChange={focus => updateSticker(sticker.id, { focus })} />;
     return <CountdownWidget scale={scale} preview={preview} value={sticker.countdown}
         onChange={countdown => updateSticker(sticker.id, { countdown })} />;
-}
+});

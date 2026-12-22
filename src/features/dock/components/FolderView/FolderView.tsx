@@ -59,7 +59,12 @@ export const FolderView: React.FC<FolderViewProps> = ({
   const { dragTarget } = useDockDrag();
   const containerRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
-  const iconSize = getIconSize();
+  const [iconSize, setIconSize] = useState<number>(() => getIconSize());
+  useEffect(() => {
+    const handleResize = () => setIconSize(getIconSize());
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
   const gap = iconSize / 8;
   const padding = iconSize / 8 || FOLDER_PADDING;
   const cellSize = iconSize + gap;
@@ -184,6 +189,17 @@ export const FolderView: React.FC<FolderViewProps> = ({
     }
   }, []);
 
+  const handleClose = useCallback(() => {
+    if (containerRef.current) {
+      scaleFadeOut(containerRef.current, 300, onClose);
+    } else {
+      onClose();
+    }
+  }, [onClose]);
+
+  const handleCloseRef = useRef(handleClose);
+  handleCloseRef.current = handleClose;
+
   // Close logic
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -194,7 +210,7 @@ export const FolderView: React.FC<FolderViewProps> = ({
         return;
       }
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        handleClose();
+        handleCloseRef.current();
       }
     };
     const timeoutId = setTimeout(() => {
@@ -205,14 +221,6 @@ export const FolderView: React.FC<FolderViewProps> = ({
       document.removeEventListener('mousedown', handleClickOutside);
     };
   }, []);
-
-  const handleClose = () => {
-    if (containerRef.current) {
-      scaleFadeOut(containerRef.current, 300, onClose);
-    } else {
-      onClose();
-    }
-  };
 
 
   // Positioning

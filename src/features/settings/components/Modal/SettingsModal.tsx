@@ -3,6 +3,7 @@ import { DEFAULT_THEME_COLORS, Theme, useTheme, Texture, GlassEffect } from '@/f
 import { useSystemTheme } from '@/features/theme/hooks/useSystemTheme';
 import { useLanguage } from '@/shared/context/LanguageContext';
 import { useZenShelf } from '@/features/shelf/context/ZenShelfContext';
+import { getActiveViewportScale } from '@/features/shelf/utils/viewportScale';
 import { CLOCK_WIDGET_CORNER_RADIUS, CLOCK_WIDGET_SIZE, ClockWidget } from '@/features/shelf/components/ZenShelf/ClockWidget';
 import { ANALOG_CLOCK_WIDGET_CORNER_RADIUS, ANALOG_CLOCK_WIDGET_SIZE, AnalogClockWidget } from '@/features/shelf/components/ZenShelf/AnalogClockWidget';
 import { WIDGET_SIZE } from '@/features/shelf/components/ZenShelf/widgets/WidgetFrame';
@@ -34,7 +35,6 @@ import { WallpaperGallery } from '@/features/theme/components/WallpaperGallery/W
 import { testConnection, uploadToCloud, fullSyncFromCloud, isAutoSyncEnabled, setAutoSyncEnabled } from '@/features/sync/services/syncManager';
 import { getLastSyncTimeLabel } from '@/features/sync/services/syncData';
 import { exportFullBackup, importFullBackup } from '@/shared/utils/backup';
-import syncStyles from '@/features/sync/components/Modal/SyncModal.module.css';
 
 
 interface SettingsModalProps {
@@ -160,25 +160,32 @@ const PermissionToggle: React.FC = () => {
     };
 
     return (
-        <div className={styles.layoutToggleGroup}>
+        <div className={`${styles.layoutToggleGroup} ${loading ? styles.layoutToggleLoading : ''}`}>
             {enabled !== null && (
                 <div
                     className={styles.layoutHighlight}
                     style={{
                         transform: `translateX(${enabled ? 0 : 100}%)`,
                     }}
+                    aria-hidden="true"
                 />
             )}
             <button
+                type="button"
                 className={styles.layoutToggleOption}
                 onClick={enabled === true ? undefined : handleToggle}
+                disabled={loading || enabled === null}
+                aria-pressed={enabled === true}
                 title={t.settings.on}
             >
                 {t.settings.on}
             </button>
             <button
+                type="button"
                 className={styles.layoutToggleOption}
                 onClick={enabled === false ? undefined : handleToggle}
+                disabled={loading || enabled === null}
+                aria-pressed={enabled === false}
                 title={t.settings.off}
             >
                 {t.settings.off}
@@ -215,6 +222,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
         setIconSize,
         openInNewTab,
         setOpenInNewTab,
+        compressPastedImages,
+        setCompressPastedImages,
     } = useTheme();
 
     const { language, setLanguage, t } = useLanguage();
@@ -238,6 +247,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
     const [password, setPassword] = useState(localStorage.getItem('EclipseTab_webdav_pass') || '');
     const [status, setStatus] = useState<'untested' | 'success' | 'failed'>('untested');
     const [statusMsg, setStatusMsg] = useState('');
+    const [statusSource, setStatusSource] = useState<'test' | 'sync' | null>(null);
+    const [isWebDavConfigOpen, setIsWebDavConfigOpen] = useState(false);
     const [isTesting, setIsTesting] = useState(false);
     const [isUploading, setIsUploading] = useState(false);
     const [isDownloading, setIsDownloading] = useState(false);
@@ -346,6 +357,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
         localStorage.setItem(key, value);
         setStatus('untested');
         setStatusMsg('');
+        setStatusSource(null);
     }, []);
 
     const handleTestConnection = useCallback(async () => {
@@ -353,28 +365,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
         setIsTesting(true);
         setStatus('untested');
         setStatusMsg('');
+        setStatusSource('test');
 
         const result = await testConnection();
         setStatus(result.ok ? 'success' : 'failed');
-        setStatusMsg(result.message);
+        setStatusMsg(result.message || (result.ok ? t.sync.statusSuccess : t.sync.statusFailed));
         setIsTesting(false);
-    }, [isTesting]);
+    }, [isTesting, t.sync.statusFailed, t.sync.statusSuccess]);
 
     const handleUpload = useCallback(async () => {
         if (isUploading) return;
         setIsUploading(true);
         setStatusMsg('');
+        setStatusSource('sync');
 
         const result = await uploadToCloud();
         setStatus(result.ok ? 'success' : 'failed');
-        setStatusMsg(result.message);
+        setStatusMsg(result.message || (result.ok ? t.sync.statusSuccess : t.sync.statusFailed));
         setIsUploading(false);
-    }, [isUploading]);
+    }, [isUploading, t.sync.statusFailed, t.sync.statusSuccess]);
 
     const handleDownload = useCallback(async () => {
         if (isDownloading) return;
         setIsDownloading(true);
         setStatusMsg('');
+        setStatusSource('sync');
 
         const result = await fullSyncFromCloud();
         if (!result.ok && result.hasConflict) {
@@ -382,16 +397,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
             if (force) {
                 const forceResult = await fullSyncFromCloud(true);
                 setStatus(forceResult.ok ? 'success' : 'failed');
-                setStatusMsg(forceResult.message);
+                setStatusMsg(forceResult.message || (forceResult.ok ? t.sync.statusSuccess : t.sync.statusFailed));
             } else {
                 setStatusMsg('Download cancelled');
             }
         } else {
             setStatus(result.ok ? 'success' : 'failed');
-            setStatusMsg(result.message);
+            setStatusMsg(result.message || (result.ok ? t.sync.statusSuccess : t.sync.statusFailed));
         }
         setIsDownloading(false);
-    }, [isDownloading]);
+    }, [isDownloading, t.sync.statusFailed, t.sync.statusSuccess]);
 
     const handleExportBackup = async () => {
         if (isBackupBusy) return;
@@ -440,10 +455,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
     }, [onClose]);
 
     const getCenteredWidgetPosition = useCallback((size: number) => {
-        const referenceScale = window.innerWidth / 1920;
+        const referenceScale = getActiveViewportScale();
+        const renderedSize = size * referenceScale;
         return {
-            x: Math.max(20, (window.innerWidth - size) / 2) / referenceScale,
-            y: Math.max(60, (window.innerHeight - size) / 2) / referenceScale,
+            x: Math.max(20, (window.innerWidth - renderedSize) / 2) / referenceScale,
+            y: Math.max(60, (window.innerHeight - renderedSize) / 2) / referenceScale,
         };
     }, []);
 
@@ -590,6 +606,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
         { id: 'widgets', label: `${t.settings.widgets} (Beta)` },
     ];
     const lastSyncLabel = getLastSyncTimeLabel();
+    const serverHost = (() => {
+        const trimmed = serverUrl.trim();
+        if (!trimmed) return '';
+        try {
+            return new URL(trimmed).host || trimmed;
+        } catch {
+            return trimmed.replace(/^https?:\/\//, '').split('/')[0] || trimmed;
+        }
+    })();
+    const isServerConfigured = Boolean(serverHost);
+    const accountSubtitle = isServerConfigured
+        ? (lastSyncLabel ? `${t.sync.lastSync}: ${lastSyncLabel}` : t.sync.neverSynced)
+        : t.sync.notConfigured;
 
     return (
         <>
@@ -656,84 +685,100 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                                             </button>
                                         </div>
 
-                                        <div className={`${styles.textureSectionWrapper} ${!isDefaultTheme && !wallpaper ? styles.textureSectionWrapperOpen : ''}`}>
+                                        <div className={`${styles.textureSectionWrapper} ${!wallpaper ? styles.textureSectionWrapperOpen : ''}`}>
                                             <div className={styles.textureSection}>
                                                 <div
-                                                    className={styles.textureHighlight}
-                                                    style={{
-                                                        transform: `translateX(${Math.max(0, (['none', 'point', 'cross', 'globe'] as const).indexOf(texture)) * 100}%)`,
-                                                    }}
-                                                    aria-hidden="true"
-                                                />
-                                                <button
-                                                    className={styles.textureOption}
-                                                    onClick={(e) => handleTextureSelect('none', e)}
-                                                    title={t.settings.noTexture}
-                                                    aria-pressed={texture === 'none'}
+                                                    className={`${styles.textureTrack} ${!isDefaultTheme ? styles.textureTrackActive : ''}`}
+                                                    aria-hidden={isDefaultTheme}
                                                 >
-                                                    <div className={styles.texturePreviewNone}>
-                                                        <img src={slashIcon} alt={t.settings.noTexture} width={20} height={20} />
-                                                    </div>
-                                                </button>
-                                                {(['point', 'cross', 'globe'] as const).map(textureId => {
-                                                    const pattern = TEXTURE_PATTERNS[textureId];
-                                                    const Icon = textureId === 'point' ? circleIcon : textureId === 'cross' ? crossIcon : globeIcon;
-                                                    return (
-                                                        <button
-                                                            key={textureId}
-                                                            className={styles.textureOption}
-                                                            onClick={(e) => handleTextureSelect(textureId, e)}
-                                                            title={language === 'zh' ? pattern.nameZh : pattern.name}
-                                                            aria-pressed={texture === textureId}
-                                                        >
-                                                            <div className={styles.texturePreviewNone}>
-                                                                <img src={Icon} alt={pattern.name} width={20} height={20} />
-                                                            </div>
-                                                        </button>
-                                                    );
-                                                })}
-                                            </div>
-                                        </div>
+                                                    <div
+                                                        className={styles.textureHighlight}
+                                                        style={{
+                                                            transform: `translateX(${Math.max(0, (['none', 'point', 'cross', 'globe'] as const).indexOf(texture)) * 100}%)`,
+                                                        }}
+                                                        aria-hidden="true"
+                                                    />
+                                                    <button
+                                                        type="button"
+                                                        className={styles.textureOption}
+                                                        onClick={(e) => handleTextureSelect('none', e)}
+                                                        title={t.settings.noTexture}
+                                                        aria-pressed={texture === 'none'}
+                                                        tabIndex={!isDefaultTheme && !wallpaper ? 0 : -1}
+                                                    >
+                                                        <div className={styles.texturePreviewNone}>
+                                                            <img src={slashIcon} alt={t.settings.noTexture} width={20} height={20} />
+                                                        </div>
+                                                    </button>
+                                                    {(['point', 'cross', 'globe'] as const).map(textureId => {
+                                                        const pattern = TEXTURE_PATTERNS[textureId];
+                                                        const Icon = textureId === 'point' ? circleIcon : textureId === 'cross' ? crossIcon : globeIcon;
+                                                        return (
+                                                            <button
+                                                                type="button"
+                                                                key={textureId}
+                                                                className={styles.textureOption}
+                                                                onClick={(e) => handleTextureSelect(textureId, e)}
+                                                                title={language === 'zh' ? pattern.nameZh : pattern.name}
+                                                                aria-pressed={texture === textureId}
+                                                                tabIndex={!isDefaultTheme && !wallpaper ? 0 : -1}
+                                                            >
+                                                                <div className={styles.texturePreviewNone}>
+                                                                    <img src={Icon} alt={pattern.name} width={20} height={20} />
+                                                                </div>
+                                                            </button>
+                                                        );
+                                                    })}
+                                                </div>
 
-                                        <div className={`${styles.textureSectionWrapper} ${isDefaultTheme && !wallpaper ? styles.textureSectionWrapperOpen : ''}`}>
-                                            <div className={styles.textureSection}>
                                                 <div
-                                                    className={`${styles.textureHighlight} ${styles.glassEffectHighlight}`}
-                                                    style={{
-                                                        transform: `translateX(${Math.max(0, (['none', 'clouds', 'cloud-sea'] as const).indexOf(glassEffect)) * 100}%)`,
-                                                    }}
-                                                    aria-hidden="true"
-                                                />
-                                                <button
-                                                    className={styles.textureOption}
-                                                    onClick={(e) => handleGlassEffectSelect('none', e)}
-                                                    title={t.settings.noGlassEffect}
-                                                    aria-pressed={glassEffect === 'none'}
+                                                    className={`${styles.textureTrack} ${isDefaultTheme ? styles.textureTrackActive : ''}`}
+                                                    aria-hidden={!isDefaultTheme}
                                                 >
-                                                    <div className={styles.texturePreviewNone}>
-                                                        <img src={slashIcon} alt={t.settings.noGlassEffect} width={20} height={20} />
-                                                    </div>
-                                                </button>
-                                                <button
-                                                    className={styles.textureOption}
-                                                    onClick={(e) => handleGlassEffectSelect('clouds', e)}
-                                                    title={t.settings.cloudEffect}
-                                                    aria-pressed={glassEffect === 'clouds'}
-                                                >
-                                                    <div className={styles.texturePreviewNone}>
-                                                        <img src={cloudIcon} alt={t.settings.cloudEffect} width={20} height={20} />
-                                                    </div>
-                                                </button>
-                                                <button
-                                                    className={styles.textureOption}
-                                                    onClick={(e) => handleGlassEffectSelect('cloud-sea', e)}
-                                                    title={t.settings.cloudSeaEffect}
-                                                    aria-pressed={glassEffect === 'cloud-sea'}
-                                                >
-                                                    <div className={styles.texturePreviewNone}>
-                                                        <img src={cloudSeaIcon} alt={t.settings.cloudSeaEffect} width={20} height={20} />
-                                                    </div>
-                                                </button>
+                                                    <div
+                                                        className={`${styles.textureHighlight} ${styles.glassEffectHighlight}`}
+                                                        style={{
+                                                            transform: `translateX(${Math.max(0, (['none', 'clouds', 'cloud-sea'] as const).indexOf(glassEffect)) * 100}%)`,
+                                                        }}
+                                                        aria-hidden="true"
+                                                    />
+                                                    <button
+                                                        type="button"
+                                                        className={styles.textureOption}
+                                                        onClick={(e) => handleGlassEffectSelect('none', e)}
+                                                        title={t.settings.noGlassEffect}
+                                                        aria-pressed={glassEffect === 'none'}
+                                                        tabIndex={isDefaultTheme && !wallpaper ? 0 : -1}
+                                                    >
+                                                        <div className={styles.texturePreviewNone}>
+                                                            <img src={slashIcon} alt={t.settings.noGlassEffect} width={20} height={20} />
+                                                        </div>
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        className={styles.textureOption}
+                                                        onClick={(e) => handleGlassEffectSelect('clouds', e)}
+                                                        title={t.settings.cloudEffect}
+                                                        aria-pressed={glassEffect === 'clouds'}
+                                                        tabIndex={isDefaultTheme && !wallpaper ? 0 : -1}
+                                                    >
+                                                        <div className={styles.texturePreviewNone}>
+                                                            <img src={cloudIcon} alt={t.settings.cloudEffect} width={20} height={20} />
+                                                        </div>
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        className={styles.textureOption}
+                                                        onClick={(e) => handleGlassEffectSelect('cloud-sea', e)}
+                                                        title={t.settings.cloudSeaEffect}
+                                                        aria-pressed={glassEffect === 'cloud-sea'}
+                                                        tabIndex={isDefaultTheme && !wallpaper ? 0 : -1}
+                                                    >
+                                                        <div className={styles.texturePreviewNone}>
+                                                            <img src={cloudSeaIcon} alt={t.settings.cloudSeaEffect} width={20} height={20} />
+                                                        </div>
+                                                    </button>
+                                                </div>
                                             </div>
                                         </div>
 
@@ -814,42 +859,54 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                                             <h2>{t.settings.behavior}</h2>
                                             <p>{t.settings.behaviorDescription}</p>
                                         </div>
-                                        <div className={styles.layoutSection}>
-                                            <div className={styles.layoutRow}>
-                                                <span className={styles.layoutLabel}>{t.settings.language}</span>
-                                                <div className={styles.layoutToggleGroup}>
-                                                    <div className={styles.layoutHighlight} style={{ transform: `translateX(${language === 'zh' ? 0 : 100}%)` }} />
-                                                    <button className={styles.layoutToggleOption} onClick={() => setLanguage('zh')} title="中文">中文</button>
-                                                    <button className={styles.layoutToggleOption} onClick={() => setLanguage('en')} title="EN">EN</button>
+                                        <div className={styles.behaviorGroups}>
+                                            <div className={styles.layoutSection}>
+                                                <div className={styles.layoutRow}>
+                                                    <span className={styles.layoutLabel}>{t.settings.language}</span>
+                                                    <div className={styles.layoutToggleGroup}>
+                                                        <div className={styles.layoutHighlight} style={{ transform: `translateX(${language === 'zh' ? 0 : 100}%)` }} aria-hidden="true" />
+                                                        <button type="button" className={styles.layoutToggleOption} onClick={() => setLanguage('zh')} aria-pressed={language === 'zh'} title="中文">中文</button>
+                                                        <button type="button" className={styles.layoutToggleOption} onClick={() => setLanguage('en')} aria-pressed={language === 'en'} title="EN">EN</button>
+                                                    </div>
+                                                </div>
+                                                <div className={styles.layoutRow}>
+                                                    <span className={styles.layoutLabel}>{t.settings.position}</span>
+                                                    <div className={styles.layoutToggleGroup}>
+                                                        <div className={styles.layoutHighlight} style={{ transform: `translateX(${dockPosition === 'bottom' ? 0 : 100}%)` }} aria-hidden="true" />
+                                                        <button type="button" className={styles.layoutToggleOption} onClick={() => setDockPosition('bottom')} aria-pressed={dockPosition === 'bottom'} title={t.settings.bottom}>{t.settings.bottom}</button>
+                                                        <button type="button" className={styles.layoutToggleOption} onClick={() => setDockPosition('center')} aria-pressed={dockPosition === 'center'} title={t.settings.center}>{t.settings.center}</button>
+                                                    </div>
+                                                </div>
+                                                <div className={styles.layoutRow}>
+                                                    <span className={styles.layoutLabel}>{t.settings.iconSize}</span>
+                                                    <div className={styles.layoutToggleGroup}>
+                                                        <div className={styles.layoutHighlight} style={{ transform: `translateX(${iconSize === 'large' ? 0 : 100}%)` }} aria-hidden="true" />
+                                                        <button type="button" className={styles.layoutToggleOption} onClick={() => setIconSize('large')} aria-pressed={iconSize === 'large'} title={t.settings.large}>{t.settings.large}</button>
+                                                        <button type="button" className={styles.layoutToggleOption} onClick={() => setIconSize('small')} aria-pressed={iconSize === 'small'} title={t.settings.small}>{t.settings.small}</button>
+                                                    </div>
                                                 </div>
                                             </div>
-                                            <div className={styles.layoutRow}>
-                                                <span className={styles.layoutLabel}>{t.settings.position}</span>
-                                                <div className={styles.layoutToggleGroup}>
-                                                    <div className={styles.layoutHighlight} style={{ transform: `translateX(${dockPosition === 'bottom' ? 0 : 100}%)` }} />
-                                                    <button className={styles.layoutToggleOption} onClick={() => setDockPosition('bottom')} title={t.settings.bottom}>{t.settings.bottom}</button>
-                                                    <button className={styles.layoutToggleOption} onClick={() => setDockPosition('center')} title={t.settings.center}>{t.settings.center}</button>
+                                            <div className={styles.layoutSection}>
+                                                <div className={styles.layoutRow}>
+                                                    <span className={styles.layoutLabel}>{t.settings.tabOpeningBehavior}</span>
+                                                    <div className={styles.layoutToggleGroup}>
+                                                        <div className={styles.layoutHighlight} style={{ transform: `translateX(${openInNewTab ? 0 : 100}%)` }} aria-hidden="true" />
+                                                        <button type="button" className={styles.layoutToggleOption} onClick={() => setOpenInNewTab(true)} aria-pressed={openInNewTab} title={t.settings.openInNewTab}>{t.settings.openInNewTab}</button>
+                                                        <button type="button" className={styles.layoutToggleOption} onClick={() => setOpenInNewTab(false)} aria-pressed={!openInNewTab} title={t.settings.openInCurrentTab}>{t.settings.openInCurrentTab}</button>
+                                                    </div>
                                                 </div>
-                                            </div>
-                                            <div className={styles.layoutRow}>
-                                                <span className={styles.layoutLabel}>{t.settings.iconSize}</span>
-                                                <div className={styles.layoutToggleGroup}>
-                                                    <div className={styles.layoutHighlight} style={{ transform: `translateX(${iconSize === 'large' ? 0 : 100}%)` }} />
-                                                    <button className={styles.layoutToggleOption} onClick={() => setIconSize('large')} title={t.settings.large}>{t.settings.large}</button>
-                                                    <button className={styles.layoutToggleOption} onClick={() => setIconSize('small')} title={t.settings.small}>{t.settings.small}</button>
+                                                <div className={styles.layoutRow}>
+                                                    <span className={styles.layoutLabel}>{t.settings.compressPastedImages}</span>
+                                                    <div className={styles.layoutToggleGroup}>
+                                                        <div className={styles.layoutHighlight} style={{ transform: `translateX(${compressPastedImages ? 0 : 100}%)` }} aria-hidden="true" />
+                                                        <button type="button" className={styles.layoutToggleOption} onClick={() => setCompressPastedImages(true)} aria-pressed={compressPastedImages} title={t.settings.compressPastedImagesOn}>{t.settings.compressPastedImagesOn}</button>
+                                                        <button type="button" className={styles.layoutToggleOption} onClick={() => setCompressPastedImages(false)} aria-pressed={!compressPastedImages} title={t.settings.compressPastedImagesOff}>{t.settings.compressPastedImagesOff}</button>
+                                                    </div>
                                                 </div>
-                                            </div>
-                                            <div className={styles.layoutRow}>
-                                                <span className={styles.layoutLabel}>{t.settings.tabOpeningBehavior}</span>
-                                                <div className={styles.layoutToggleGroup}>
-                                                    <div className={styles.layoutHighlight} style={{ transform: `translateX(${openInNewTab ? 0 : 100}%)` }} />
-                                                    <button className={styles.layoutToggleOption} onClick={() => setOpenInNewTab(true)} title={t.settings.openInNewTab}>{t.settings.openInNewTab}</button>
-                                                    <button className={styles.layoutToggleOption} onClick={() => setOpenInNewTab(false)} title={t.settings.openInCurrentTab}>{t.settings.openInCurrentTab}</button>
+                                                <div className={styles.layoutRow}>
+                                                    <span className={styles.layoutLabel}>{t.settings.suggestions}</span>
+                                                    <PermissionToggle />
                                                 </div>
-                                            </div>
-                                            <div className={styles.layoutRow}>
-                                                <span className={styles.layoutLabel}>{t.settings.suggestions}</span>
-                                                <PermissionToggle />
                                             </div>
                                         </div>
                                     </>
@@ -861,76 +918,201 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                                             <h2>{t.settings.data}</h2>
                                             <p>{t.settings.dataDescription}</p>
                                         </div>
-                                        <div className={syncStyles.headerSection}>
-                                            <div className={syncStyles.iconWrapper}>
-                                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-                                                    <path d="M6 16.5C4.067 16.5 2.5 14.933 2.5 13C2.5 11.2336 3.82137 9.77196 5.53982 9.53587C6.01258 6.84074 8.2435 4.80005 11 4.80005C13.9142 4.80005 16.3262 6.95315 16.8924 9.74204C17.1517 9.68452 17.4243 9.65342 17.7059 9.65342C20.3547 9.65342 22.5019 11.8006 22.5019 14.4495C22.5019 17.0983 20.3547 19.2455 17.7059 19.2455L6 19.2455" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
-                                                </svg>
-                                            </div>
-                                            <div className={syncStyles.headerText}>
-                                                <span className={syncStyles.titleText}>{t.sync.title}</span>
-                                                <span className={syncStyles.lastSyncText}>{lastSyncLabel ? `${t.sync.lastSync}: ${lastSyncLabel}` : t.sync.neverSynced}</span>
-                                            </div>
-                                        </div>
 
-                                        <div className={syncStyles.cardSection}>
-                                            <div className={syncStyles.inputRow}>
-                                                <span className={syncStyles.inputLabel}>{t.sync.serverUrl}</span>
-                                                <input type="text" className={syncStyles.inputField} value={serverUrl} onChange={(e) => setServerUrl(e.target.value)} onBlur={(e) => saveToStorage('EclipseTab_webdav_url', e.target.value)} placeholder="https://dav.jianguoyun.com/dav/" />
-                                            </div>
-                                            <div className={syncStyles.inputRow}>
-                                                <span className={syncStyles.inputLabel}>{t.sync.username}</span>
-                                                <input type="text" className={syncStyles.inputField} value={username} onChange={(e) => setUsername(e.target.value)} onBlur={(e) => saveToStorage('EclipseTab_webdav_user', e.target.value)} placeholder="user@example.com" />
-                                            </div>
-                                            <div className={syncStyles.inputRow}>
-                                                <span className={syncStyles.inputLabel}>{t.sync.password}</span>
-                                                <input type="password" className={syncStyles.inputField} value={password} onChange={(e) => setPassword(e.target.value)} onBlur={(e) => saveToStorage('EclipseTab_webdav_pass', e.target.value)} placeholder={t.sync.password} />
-                                            </div>
-                                        </div>
+                                        <div className={styles.dataGroups}>
+                                            <section className={styles.dataGroup} aria-label={t.sync.title}>
+                                                <div className={styles.dataCard}>
+                                                    <div className={styles.dataAccountRow}>
+                                                        <div className={styles.dataAccountIcon} aria-hidden="true">
+                                                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                                                <path d="M6 16.5C4.067 16.5 2.5 14.933 2.5 13C2.5 11.2336 3.82137 9.77196 5.53982 9.53587C6.01258 6.84074 8.2435 4.80005 11 4.80005C13.9142 4.80005 16.3262 6.95315 16.8924 9.74204C17.1517 9.68452 17.4243 9.65342 17.7059 9.65342C20.3547 9.65342 22.5019 11.8006 22.5019 14.4495C22.5019 17.0983 20.3547 19.2455 17.7059 19.2455L6 19.2455" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+                                                            </svg>
+                                                        </div>
+                                                        <div className={styles.dataAccountInfo}>
+                                                            <div className={styles.dataAccountTitleRow}>
+                                                                <span className={styles.dataAccountTitle}>
+                                                                    {isServerConfigured ? serverHost : 'WebDAV'}
+                                                                </span>
+                                                                {status !== 'untested' && (
+                                                                    <span
+                                                                        className={`${styles.dataStatusDot} ${status === 'success' ? styles.dataStatusDotSuccess : styles.dataStatusDotFailed}`}
+                                                                        title={status === 'success' ? t.sync.statusSuccess : t.sync.statusFailed}
+                                                                    />
+                                                                )}
+                                                            </div>
+                                                            <span className={styles.dataAccountMeta}>{accountSubtitle}</span>
+                                                        </div>
+                                                        <button
+                                                            type="button"
+                                                            className={`${styles.dataConfigToggle} ${isWebDavConfigOpen ? styles.dataConfigToggleOpen : ''}`}
+                                                            onClick={() => setIsWebDavConfigOpen((prev) => !prev)}
+                                                            aria-expanded={isWebDavConfigOpen}
+                                                        >
+                                                            <span>{isWebDavConfigOpen ? t.sync.collapse : t.sync.configure}</span>
+                                                            <svg className={styles.dataConfigChevron} width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                                                                <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                                                            </svg>
+                                                        </button>
+                                                    </div>
 
-                                        <div className={syncStyles.cardSection}>
-                                            <div className={syncStyles.testRow}>
-                                                <div className={syncStyles.testLeft}>
-                                                    <div className={`${syncStyles.statusDot} ${status === 'success' ? syncStyles.statusDotSuccess : status === 'failed' ? syncStyles.statusDotFailed : syncStyles.statusDotUntested}`} />
-                                                    <span className={syncStyles.statusLabel}>{t.sync.statusLabel}</span>
-                                                    <span className={`${syncStyles.statusValue} ${status === 'success' ? syncStyles.statusSuccess : status === 'failed' ? syncStyles.statusFailed : ''}`}>
-                                                        {status === 'success' ? t.sync.statusSuccess : status === 'failed' ? t.sync.statusFailed : t.sync.statusUntested}
-                                                    </span>
+                                                    <div className={`${styles.dataDrawer} ${isWebDavConfigOpen ? styles.dataDrawerOpen : ''}`}>
+                                                        <div className={styles.dataDrawerInner}>
+                                                            <div className={styles.dataDrawerBox}>
+                                                                <div className={styles.dataInputList}>
+                                                                    <label className={styles.dataInputRow}>
+                                                                        <span className={styles.dataInputLabel}>{t.sync.serverUrl}</span>
+                                                                        <input
+                                                                            type="text"
+                                                                            className={styles.dataInputField}
+                                                                            value={serverUrl}
+                                                                            onChange={(e) => setServerUrl(e.target.value)}
+                                                                            onBlur={(e) => saveToStorage('EclipseTab_webdav_url', e.target.value)}
+                                                                            placeholder="https://dav.jianguoyun.com/dav/"
+                                                                        />
+                                                                    </label>
+                                                                    <label className={styles.dataInputRow}>
+                                                                        <span className={styles.dataInputLabel}>{t.sync.username}</span>
+                                                                        <input
+                                                                            type="text"
+                                                                            className={styles.dataInputField}
+                                                                            value={username}
+                                                                            onChange={(e) => setUsername(e.target.value)}
+                                                                            onBlur={(e) => saveToStorage('EclipseTab_webdav_user', e.target.value)}
+                                                                            placeholder="user@example.com"
+                                                                        />
+                                                                    </label>
+                                                                    <label className={styles.dataInputRow}>
+                                                                        <span className={styles.dataInputLabel}>{t.sync.password}</span>
+                                                                        <input
+                                                                            type="password"
+                                                                            className={styles.dataInputField}
+                                                                            value={password}
+                                                                            onChange={(e) => setPassword(e.target.value)}
+                                                                            onBlur={(e) => saveToStorage('EclipseTab_webdav_pass', e.target.value)}
+                                                                            placeholder={t.sync.password}
+                                                                        />
+                                                                    </label>
+                                                                </div>
+                                                                <div className={styles.dataDrawerActions}>
+                                                                    <button
+                                                                        type="button"
+                                                                        className={`${styles.dataBtn} ${styles.dataBtnFull}`}
+                                                                        onClick={handleTestConnection}
+                                                                        disabled={isTesting}
+                                                                    >
+                                                                        {isTesting ? 'Testing...' : t.sync.testConnection}
+                                                                    </button>
+                                                                </div>
+                                                                {statusSource === 'test' && statusMsg && (
+                                                                    <div
+                                                                        className={`${styles.dataFeedbackBanner} ${status === 'success' ? styles.dataFeedbackSuccess : status === 'failed' ? styles.dataFeedbackFailed : ''}`}
+                                                                        role="status"
+                                                                    >
+                                                                        <span className={styles.dataFeedbackDot} aria-hidden="true" />
+                                                                        <span className={styles.dataFeedbackText}>{statusMsg}</span>
+                                                                    </div>
+                                                                )}
+                                                            </div>
+                                                        </div>
+                                                    </div>
+
+                                                    <div className={styles.dataOptionList}>
+                                                        <div className={styles.dataOptionRow}>
+                                                            <span className={styles.dataOptionLabel}>{t.sync.autoSyncTitle}</span>
+                                                            <button
+                                                                type="button"
+                                                                className={`${styles.dataToggle} ${autoSync ? styles.dataToggleActive : ''}`}
+                                                                onClick={() => { const next = !autoSync; setAutoSync(next); setAutoSyncEnabled(next); }}
+                                                                aria-pressed={autoSync}
+                                                                aria-label={t.sync.autoSyncTitle}
+                                                            >
+                                                                <span className={styles.dataToggleKnob} />
+                                                            </button>
+                                                        </div>
+                                                        <div className={styles.dataOptionRow}>
+                                                            <span className={styles.dataOptionLabel}>{t.sync.syncWallpaper}</span>
+                                                            <button
+                                                                type="button"
+                                                                className={`${styles.dataToggle} ${syncWallpaper ? styles.dataToggleActive : ''}`}
+                                                                onClick={() => { const next = !syncWallpaper; setSyncWallpaper(next); localStorage.setItem('EclipseTab_syncWallpaper', String(next)); }}
+                                                                aria-pressed={syncWallpaper}
+                                                                aria-label={t.sync.syncWallpaper}
+                                                            >
+                                                                <span className={styles.dataToggleKnob} />
+                                                            </button>
+                                                        </div>
+                                                        <div className={styles.dataOptionRow}>
+                                                            <span className={styles.dataOptionLabel}>{t.sync.syncStickers}</span>
+                                                            <button
+                                                                type="button"
+                                                                className={`${styles.dataToggle} ${syncStickers ? styles.dataToggleActive : ''}`}
+                                                                onClick={() => { const next = !syncStickers; setSyncStickers(next); localStorage.setItem('EclipseTab_syncStickers', String(next)); }}
+                                                                aria-pressed={syncStickers}
+                                                                aria-label={t.sync.syncStickers}
+                                                            >
+                                                                <span className={styles.dataToggleKnob} />
+                                                            </button>
+                                                        </div>
+                                                    </div>
+
+                                                    <div className={styles.dataActionBar}>
+                                                        <div className={styles.dataActionRow}>
+                                                            <button
+                                                                type="button"
+                                                                className={`${styles.dataBtn} ${styles.dataBtnFull}`}
+                                                                onClick={handleDownload}
+                                                                disabled={isDownloading}
+                                                            >
+                                                                {isDownloading ? 'Downloading...' : t.sync.downloadFromCloud}
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                className={`${styles.dataBtn} ${styles.dataBtnFull} ${styles.dataBtnPrimary}`}
+                                                                onClick={handleUpload}
+                                                                disabled={isUploading}
+                                                            >
+                                                                {isUploading ? 'Uploading...' : t.sync.uploadToCloud}
+                                                            </button>
+                                                        </div>
+                                                        {statusSource === 'sync' && statusMsg && (
+                                                            <div
+                                                                className={`${styles.dataFeedbackBanner} ${status === 'success' ? styles.dataFeedbackSuccess : status === 'failed' ? styles.dataFeedbackFailed : ''}`}
+                                                                role="status"
+                                                            >
+                                                                <span className={styles.dataFeedbackDot} aria-hidden="true" />
+                                                                <span className={styles.dataFeedbackText}>{statusMsg}</span>
+                                                            </div>
+                                                        )}
+                                                    </div>
                                                 </div>
-                                                <button className={`${syncStyles.btnBase} ${syncStyles.btnCompact}`} onClick={handleTestConnection} disabled={isTesting}>{isTesting ? 'Testing...' : t.sync.testConnection}</button>
-                                            </div>
-                                            {statusMsg && <div className={syncStyles.statusMsg}>{statusMsg}</div>}
-                                        </div>
+                                            </section>
 
-                                        <div className={syncStyles.cardSection}>
-                                            <div className={syncStyles.optionRow}>
-                                                <span className={syncStyles.optionLabel}>{t.sync.autoSyncTitle}</span>
-                                                <button className={`${syncStyles.toggle} ${autoSync ? syncStyles.toggleActive : ''}`} onClick={() => { const next = !autoSync; setAutoSync(next); setAutoSyncEnabled(next); }} aria-pressed={autoSync}><div className={syncStyles.toggleKnob} /></button>
-                                            </div>
-                                            <div className={syncStyles.optionRow}>
-                                                <span className={syncStyles.optionLabel}>{t.sync.syncWallpaper}</span>
-                                                <button className={`${syncStyles.toggle} ${syncWallpaper ? syncStyles.toggleActive : ''}`} onClick={() => { const next = !syncWallpaper; setSyncWallpaper(next); localStorage.setItem('EclipseTab_syncWallpaper', String(next)); }} aria-pressed={syncWallpaper}><div className={syncStyles.toggleKnob} /></button>
-                                            </div>
-                                            <div className={syncStyles.optionRow}>
-                                                <span className={syncStyles.optionLabel}>{t.sync.syncStickers}</span>
-                                                <button className={`${syncStyles.toggle} ${syncStickers ? syncStyles.toggleActive : ''}`} onClick={() => { const next = !syncStickers; setSyncStickers(next); localStorage.setItem('EclipseTab_syncStickers', String(next)); }} aria-pressed={syncStickers}><div className={syncStyles.toggleKnob} /></button>
-                                            </div>
-                                        </div>
-
-                                        <div className={syncStyles.cardSection}>
-                                            <div className={syncStyles.buttonRow}>
-                                                <button className={`${syncStyles.btnBase} ${syncStyles.btnFull}`} onClick={handleDownload} disabled={isDownloading}>{isDownloading ? 'Downloading...' : t.sync.downloadFromCloud}</button>
-                                                <button className={`${syncStyles.btnBase} ${syncStyles.btnFull} ${syncStyles.btnPrimary}`} onClick={handleUpload} disabled={isUploading}>{isUploading ? 'Uploading...' : t.sync.uploadToCloud}</button>
-                                            </div>
-                                        </div>
-
-                                        <div className={syncStyles.cardSection}>
-                                            <div className={syncStyles.sectionHeader}><span className={syncStyles.sectionTitle}>{t.sync.localBackup}</span></div>
-                                            <div className={syncStyles.buttonRow}>
-                                                <button className={`${syncStyles.btnBase} ${syncStyles.btnFull}`} onClick={handleExportBackup} disabled={isBackupBusy}>{isBackupBusy ? '...' : t.settings.exportBackup}</button>
-                                                <button className={`${syncStyles.btnBase} ${syncStyles.btnFull}`} onClick={() => backupInputRef.current?.click()} disabled={isBackupBusy}>{t.settings.importBackup}</button>
-                                            </div>
-                                            <input ref={backupInputRef} type="file" accept=".zip,application/zip" onChange={handleImportBackup} style={{ display: 'none' }} />
+                                            <section className={styles.dataGroup} aria-labelledby="settings-local-backup-title">
+                                                <div className={`${styles.dataCard} ${styles.dataBackupCard}`}>
+                                                    <h3 id="settings-local-backup-title" className={styles.dataCardTitle}>
+                                                        {t.sync.localBackup}
+                                                    </h3>
+                                                    <div className={styles.dataActionRow}>
+                                                        <button
+                                                            type="button"
+                                                            className={`${styles.dataBtn} ${styles.dataBtnFull}`}
+                                                            onClick={handleExportBackup}
+                                                            disabled={isBackupBusy}
+                                                        >
+                                                            {isBackupBusy ? '...' : t.settings.exportBackup}
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            className={`${styles.dataBtn} ${styles.dataBtnFull}`}
+                                                            onClick={() => backupInputRef.current?.click()}
+                                                            disabled={isBackupBusy}
+                                                        >
+                                                            {t.settings.importBackup}
+                                                        </button>
+                                                    </div>
+                                                    <input ref={backupInputRef} type="file" accept=".zip,application/zip" onChange={handleImportBackup} style={{ display: 'none' }} />
+                                                </div>
+                                            </section>
                                         </div>
                                     </>
                                 )}

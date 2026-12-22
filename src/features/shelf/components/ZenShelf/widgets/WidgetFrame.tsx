@@ -8,20 +8,41 @@ export const WIDGET_CORNER_RADIUS = 32;
 const MINUTE_MS = 60_000;
 const MAX_DAY_CHECK_MS = 60 * 60_000;
 
-export function useWidgetNow(interval: number, preview = false) {
+export function useWidgetNow(interval: number, preview = false, enabled = true) {
     const [now, setNow] = useState(() => new Date());
     useEffect(() => {
-        if (preview) return;
-        const update = () => setNow(new Date());
-        const timer = window.setInterval(update, interval);
-        document.addEventListener('visibilitychange', update);
-        window.addEventListener('focus', update);
-        return () => {
-            window.clearInterval(timer);
-            document.removeEventListener('visibilitychange', update);
-            window.removeEventListener('focus', update);
+        if (preview || !enabled) return;
+        let timer: number | undefined;
+
+        const stop = () => {
+            if (timer !== undefined) {
+                window.clearInterval(timer);
+                timer = undefined;
+            }
         };
-    }, [interval, preview]);
+
+        const update = () => setNow(new Date());
+
+        const sync = () => {
+            if (document.hidden) {
+                stop();
+                return;
+            }
+            update();
+            if (timer === undefined) {
+                timer = window.setInterval(update, interval);
+            }
+        };
+
+        sync();
+        document.addEventListener('visibilitychange', sync);
+        window.addEventListener('focus', sync);
+        return () => {
+            stop();
+            document.removeEventListener('visibilitychange', sync);
+            window.removeEventListener('focus', sync);
+        };
+    }, [interval, preview, enabled]);
     return now;
 }
 

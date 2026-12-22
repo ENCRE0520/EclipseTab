@@ -15,6 +15,8 @@ export interface WallpaperItem {
 export interface StickerImageItem {
     id: string;
     data: Blob;
+    /** 可选：未压缩的原始图像（画布显示仍使用压缩后的 data，右键复制原图时优先使用 originalData） */
+    originalData?: Blob;
 }
 
 export interface FaviconItem {
@@ -35,13 +37,17 @@ interface DBWrapper {
     getAll: () => Promise<WallpaperItem[]>;
     // 贴纸图片操作
     saveStickerImage: (item: StickerImageItem) => Promise<string>;
+    saveStickerImages: (items: StickerImageItem[]) => Promise<string[]>;
     getStickerImage: (id: string) => Promise<StickerImageItem | null>;
+    getStickerImages: (ids: string[]) => Promise<Map<string, StickerImageItem>>;
     removeStickerImage: (id: string) => Promise<void>;
     removeStickerImages: (ids: string[]) => Promise<void>;
     clearAllStickerImages: () => Promise<void>;
     // Favicon 操作
     saveFavicon: (item: FaviconItem) => Promise<string>;
+    saveFavicons: (items: FaviconItem[]) => Promise<string[]>;
     getFavicon: (domain: string) => Promise<FaviconItem | null>;
+    getFavicons: (domains: string[]) => Promise<Map<string, FaviconItem>>;
     deleteFavicon: (domain: string) => Promise<void>;
     clearAllFavicons: () => Promise<void>;
 }
@@ -68,7 +74,22 @@ class IndexedDBWrapper implements DBWrapper {
                         reject(error || new Error('Failed to open IndexedDB'));
                     };
 
-                    request.onsuccess = () => resolve(request.result);
+                    request.onblocked = () => {
+                        console.warn('IndexedDB open blocked by another tab/connection');
+                    };
+
+                    request.onsuccess = () => {
+                        const db = request.result;
+                        // 浏览器意外关闭或跨标签页升级时重置缓存，避免后续事务永久 InvalidStateError
+                        db.onclose = () => {
+                            this.dbPromise = null;
+                        };
+                        db.onversionchange = () => {
+                            db.close();
+                            this.dbPromise = null;
+                        };
+                        resolve(db);
+                    };
 
                     request.onupgradeneeded = (event) => {
                         const db = (event.target as IDBOpenDBRequest).result;
@@ -106,8 +127,10 @@ class IndexedDBWrapper implements DBWrapper {
                 const store = transaction.objectStore(STORE_NAME);
                 const request = store.put(item);
 
-                request.onsuccess = () => resolve(item.id);
                 request.onerror = () => reject(request.error);
+                transaction.oncomplete = () => resolve(item.id);
+                transaction.onerror = () => reject(transaction.error);
+                transaction.onabort = () => reject(transaction.error || new Error('Transaction aborted'));
             });
         } catch (error) {
             console.error('DB Save Error:', error);
@@ -129,7 +152,6 @@ class IndexedDBWrapper implements DBWrapper {
                 const store = transaction.objectStore(STORE_NAME);
                 const ids: string[] = [];
 
-                // 在单个事务中执行所有写入操作
                 items.forEach(item => {
                     store.put(item);
                     ids.push(item.id);
@@ -137,6 +159,7 @@ class IndexedDBWrapper implements DBWrapper {
 
                 transaction.oncomplete = () => resolve(ids);
                 transaction.onerror = () => reject(transaction.error);
+                transaction.onabort = () => reject(transaction.error || new Error('Transaction aborted'));
             });
         } catch (error) {
             console.error('DB SaveMultiple Error:', error);
@@ -169,8 +192,10 @@ class IndexedDBWrapper implements DBWrapper {
                 const store = transaction.objectStore(STORE_NAME);
                 const request = store.delete(id);
 
-                request.onsuccess = () => resolve();
                 request.onerror = () => reject(request.error);
+                transaction.oncomplete = () => resolve();
+                transaction.onerror = () => reject(transaction.error);
+                transaction.onabort = () => reject(transaction.error || new Error('Transaction aborted'));
             });
         } catch (error) {
             console.error('DB Remove Error:', error);
@@ -187,13 +212,13 @@ class IndexedDBWrapper implements DBWrapper {
                 const transaction = db.transaction(STORE_NAME, 'readwrite');
                 const store = transaction.objectStore(STORE_NAME);
 
-                // 在单个事务中执行所有删除操作
                 ids.forEach(id => {
                     store.delete(id);
                 });
 
                 transaction.oncomplete = () => resolve();
                 transaction.onerror = () => reject(transaction.error);
+                transaction.onabort = () => reject(transaction.error || new Error('Transaction aborted'));
             });
         } catch (error) {
             console.error('DB RemoveMultiple Error:', error);
@@ -230,11 +255,38 @@ class IndexedDBWrapper implements DBWrapper {
                 const store = transaction.objectStore(STICKER_IMAGES_STORE);
                 const request = store.put(item);
 
-                request.onsuccess = () => resolve(item.id);
                 request.onerror = () => reject(request.error);
+                transaction.oncomplete = () => resolve(item.id);
+                transaction.onerror = () => reject(transaction.error);
+                transaction.onabort = () => reject(transaction.error || new Error('Transaction aborted'));
             });
         } catch (error) {
             console.error('DB SaveStickerImage Error:', error);
+            throw error;
+        }
+    }
+
+    async saveStickerImages(items: StickerImageItem[]): Promise<string[]> {
+        if (items.length === 0) return [];
+
+        try {
+            const db = await this.getDB();
+            return new Promise((resolve, reject) => {
+                const transaction = db.transaction(STICKER_IMAGES_STORE, 'readwrite');
+                const store = transaction.objectStore(STICKER_IMAGES_STORE);
+                const ids: string[] = [];
+
+                items.forEach(item => {
+                    store.put(item);
+                    ids.push(item.id);
+                });
+
+                transaction.oncomplete = () => resolve(ids);
+                transaction.onerror = () => reject(transaction.error);
+                transaction.onabort = () => reject(transaction.error || new Error('Transaction aborted'));
+            });
+        } catch (error) {
+            console.error('DB SaveStickerImages Error:', error);
             throw error;
         }
     }
@@ -256,6 +308,33 @@ class IndexedDBWrapper implements DBWrapper {
         }
     }
 
+    async getStickerImages(ids: string[]): Promise<Map<string, StickerImageItem>> {
+        const result = new Map<string, StickerImageItem>();
+        if (ids.length === 0) return result;
+
+        try {
+            const db = await this.getDB();
+            return new Promise((resolve, reject) => {
+                const transaction = db.transaction(STICKER_IMAGES_STORE, 'readonly');
+                const store = transaction.objectStore(STICKER_IMAGES_STORE);
+
+                ids.forEach(id => {
+                    const req = store.get(id);
+                    req.onsuccess = () => {
+                        if (req.result) result.set(id, req.result);
+                    };
+                });
+
+                transaction.oncomplete = () => resolve(result);
+                transaction.onerror = () => reject(transaction.error);
+                transaction.onabort = () => reject(transaction.error || new Error('Transaction aborted'));
+            });
+        } catch (error) {
+            console.error('DB GetStickerImages Error:', error);
+            return result;
+        }
+    }
+
     async removeStickerImage(id: string): Promise<void> {
         try {
             const db = await this.getDB();
@@ -264,8 +343,10 @@ class IndexedDBWrapper implements DBWrapper {
                 const store = transaction.objectStore(STICKER_IMAGES_STORE);
                 const request = store.delete(id);
 
-                request.onsuccess = () => resolve();
                 request.onerror = () => reject(request.error);
+                transaction.oncomplete = () => resolve();
+                transaction.onerror = () => reject(transaction.error);
+                transaction.onabort = () => reject(transaction.error || new Error('Transaction aborted'));
             });
         } catch (error) {
             console.error('DB RemoveStickerImage Error:', error);
@@ -288,6 +369,7 @@ class IndexedDBWrapper implements DBWrapper {
 
                 transaction.oncomplete = () => resolve();
                 transaction.onerror = () => reject(transaction.error);
+                transaction.onabort = () => reject(transaction.error || new Error('Transaction aborted'));
             });
         } catch (error) {
             console.error('DB RemoveStickerImages Error:', error);
@@ -303,13 +385,16 @@ class IndexedDBWrapper implements DBWrapper {
                 const store = transaction.objectStore(STICKER_IMAGES_STORE);
                 const request = store.clear();
 
-                request.onsuccess = () => resolve();
                 request.onerror = () => reject(request.error);
+                transaction.oncomplete = () => resolve();
+                transaction.onerror = () => reject(transaction.error);
+                transaction.onabort = () => reject(transaction.error || new Error('Transaction aborted'));
             });
         } catch (error) {
             console.error('DB ClearAllStickerImages Error:', error);
         }
     }
+
     // ========================================================================
     // Favicon 操作
     // ========================================================================
@@ -322,11 +407,38 @@ class IndexedDBWrapper implements DBWrapper {
                 const store = transaction.objectStore(FAVICONS_STORE);
                 const request = store.put(item);
 
-                request.onsuccess = () => resolve(item.domain);
                 request.onerror = () => reject(request.error);
+                transaction.oncomplete = () => resolve(item.domain);
+                transaction.onerror = () => reject(transaction.error);
+                transaction.onabort = () => reject(transaction.error || new Error('Transaction aborted'));
             });
         } catch (error) {
             console.error('DB SaveFavicon Error:', error);
+            throw error;
+        }
+    }
+
+    async saveFavicons(items: FaviconItem[]): Promise<string[]> {
+        if (items.length === 0) return [];
+
+        try {
+            const db = await this.getDB();
+            return new Promise((resolve, reject) => {
+                const transaction = db.transaction(FAVICONS_STORE, 'readwrite');
+                const store = transaction.objectStore(FAVICONS_STORE);
+                const domains: string[] = [];
+
+                items.forEach(item => {
+                    store.put(item);
+                    domains.push(item.domain);
+                });
+
+                transaction.oncomplete = () => resolve(domains);
+                transaction.onerror = () => reject(transaction.error);
+                transaction.onabort = () => reject(transaction.error || new Error('Transaction aborted'));
+            });
+        } catch (error) {
+            console.error('DB SaveFavicons Error:', error);
             throw error;
         }
     }
@@ -348,6 +460,33 @@ class IndexedDBWrapper implements DBWrapper {
         }
     }
 
+    async getFavicons(domains: string[]): Promise<Map<string, FaviconItem>> {
+        const result = new Map<string, FaviconItem>();
+        if (domains.length === 0) return result;
+
+        try {
+            const db = await this.getDB();
+            return new Promise((resolve, reject) => {
+                const transaction = db.transaction(FAVICONS_STORE, 'readonly');
+                const store = transaction.objectStore(FAVICONS_STORE);
+
+                domains.forEach(domain => {
+                    const req = store.get(domain);
+                    req.onsuccess = () => {
+                        if (req.result) result.set(domain, req.result);
+                    };
+                });
+
+                transaction.oncomplete = () => resolve(result);
+                transaction.onerror = () => reject(transaction.error);
+                transaction.onabort = () => reject(transaction.error || new Error('Transaction aborted'));
+            });
+        } catch (error) {
+            console.error('DB GetFavicons Error:', error);
+            return result;
+        }
+    }
+
     async deleteFavicon(domain: string): Promise<void> {
         try {
             const db = await this.getDB();
@@ -356,8 +495,10 @@ class IndexedDBWrapper implements DBWrapper {
                 const store = transaction.objectStore(FAVICONS_STORE);
                 const request = store.delete(domain);
 
-                request.onsuccess = () => resolve();
                 request.onerror = () => reject(request.error);
+                transaction.oncomplete = () => resolve();
+                transaction.onerror = () => reject(transaction.error);
+                transaction.onabort = () => reject(transaction.error || new Error('Transaction aborted'));
             });
         } catch (error) {
             console.error('DB DeleteFavicon Error:', error);
@@ -372,8 +513,10 @@ class IndexedDBWrapper implements DBWrapper {
                 const store = transaction.objectStore(FAVICONS_STORE);
                 const request = store.clear();
 
-                request.onsuccess = () => resolve();
                 request.onerror = () => reject(request.error);
+                transaction.oncomplete = () => resolve();
+                transaction.onerror = () => reject(transaction.error);
+                transaction.onabort = () => reject(transaction.error || new Error('Transaction aborted'));
             });
         } catch (error) {
             console.error('DB ClearAllFavicons Error:', error);

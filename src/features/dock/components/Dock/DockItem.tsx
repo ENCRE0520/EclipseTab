@@ -9,23 +9,36 @@ import editIcon from '@/assets/icons/edit.svg';
 // 占位符 SVG（半透明圆角矩形）
 const PLACEHOLDER_ICON = 'data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNjQiIGhlaWdodD0iNjQiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTYiIGZpbGw9InJnYmEoMjU1LDI1NSwyNTUsMC4yKSIvPjwvc3ZnPg==';
 
+// 按需生成并缓存文字兜底图标，避免冷启动时为每个已缓存的 Dock 图标同步绘制 576x576 PNG Canvas
+const stableFallbackCache = new Map<string, string>();
+function getLazyStableFallback(name?: string, url?: string): string {
+  const fallbackText = name || url || '';
+  if (!fallbackText) return PLACEHOLDER_ICON;
+  const seed = url || fallbackText;
+  const cacheKey = `${fallbackText}\0${seed}`;
+  const cached = stableFallbackCache.get(cacheKey);
+  if (cached) return cached;
+  const generated = generateStableTextIcon(fallbackText, seed) || PLACEHOLDER_ICON;
+  stableFallbackCache.set(cacheKey, generated);
+  return generated;
+}
+
 /**
  * 解析图标：如果是 favicon: 引用则异步加载，否则直接使用
  * 优化：如果图标已在内存缓存中，同步返回，避免占位符闪烁
- * 离线且没有本地副本时，返回固定配色的文字图标兜底
+ * 离线且没有本地副本时，按需生成固定配色的文字图标兜底
  */
-function useResolvedIcon(icon: string | undefined, name?: string, url?: string): { src: string; fallback: string } {
-  const fallbackText = name || url || '';
-  const fallback = React.useMemo(
-    () => (fallbackText ? generateStableTextIcon(fallbackText, url || fallbackText) : PLACEHOLDER_ICON),
-    [fallbackText, url]
+function useResolvedIcon(icon: string | undefined, name?: string, url?: string): { src: string; getFallback: () => string } {
+  const getFallback = React.useCallback(
+    () => getLazyStableFallback(name, url),
+    [name, url]
   );
 
   const [resolved, setResolved] = useState<string>(() => {
-    if (!icon) return navigator.onLine ? PLACEHOLDER_ICON : fallback;
+    if (!icon) return navigator.onLine ? PLACEHOLDER_ICON : getLazyStableFallback(name, url);
     if (isFaviconRef(icon)) {
       const cached = getCachedIconUrlSync(getDomainFromRef(icon));
-      return cached || (navigator.onLine ? PLACEHOLDER_ICON : fallback);
+      return cached || (navigator.onLine ? PLACEHOLDER_ICON : getLazyStableFallback(name, url));
     }
     if (isRemoteIconUrl(icon)) {
       return getCachedRemoteIconUrlSync(icon) || icon;
@@ -35,7 +48,7 @@ function useResolvedIcon(icon: string | undefined, name?: string, url?: string):
 
   useEffect(() => {
     if (!icon) {
-      setResolved(navigator.onLine ? PLACEHOLDER_ICON : fallback);
+      setResolved(navigator.onLine ? PLACEHOLDER_ICON : getFallback());
       return;
     }
     if (!isFaviconRef(icon)) {
@@ -47,9 +60,9 @@ function useResolvedIcon(icon: string | undefined, name?: string, url?: string):
         }
 
         let cancelled = false;
-        resolveRemoteIconUrl(icon).then(url => {
+        resolveRemoteIconUrl(icon).then(resolvedUrl => {
           if (!cancelled) {
-            setResolved(url || fallback);
+            setResolved(resolvedUrl || getFallback());
           }
         });
 
@@ -68,16 +81,16 @@ function useResolvedIcon(icon: string | undefined, name?: string, url?: string):
     }
 
     let cancelled = false;
-    resolveIconUrl(domain).then(url => {
+    resolveIconUrl(domain).then(resolvedUrl => {
       if (!cancelled) {
-        setResolved(url || fallback);
+        setResolved(resolvedUrl || getFallback());
       }
     });
 
     return () => { cancelled = true; };
-  }, [icon, fallback]);
+  }, [icon, getFallback]);
 
-  return { src: resolved, fallback };
+  return { src: resolved, getFallback };
 }
 
 const ResolvedIconImage: React.FC<{
@@ -87,19 +100,23 @@ const ResolvedIconImage: React.FC<{
   alt: string;
   className?: string;
 }> = ({ icon, name, url, alt, className }) => {
-  const { src, fallback } = useResolvedIcon(icon, name, url);
-  const [failed, setFailed] = useState(false);
+  const { src, getFallback } = useResolvedIcon(icon, name, url);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
 
   useEffect(() => {
-    setFailed(false);
+    setFailedSrc(null);
   }, [src]);
 
   return (
     <img
-      src={failed ? fallback : src}
+      src={failedSrc ?? src}
       alt={alt}
       className={className}
-      onError={() => setFailed(true)}
+      onError={() => {
+        if (!failedSrc) {
+          setFailedSrc(getFallback());
+        }
+      }}
     />
   );
 };
@@ -135,8 +152,17 @@ const DockItemComponent: React.FC<DockItemProps> = ({
 }) => {
   const [isHovered, setIsHovered] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
-  const [pressTimer, setPressTimer] = useState<number | null>(null);
+  const pressTimerRef = useRef<number | null>(null);
   const isLongPressTriggered = useRef(false);
+  const [showTooltip, setShowTooltip] = useState(false);
+  const tooltipTimer = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (pressTimerRef.current !== null) clearTimeout(pressTimerRef.current);
+      if (tooltipTimer.current !== null) clearTimeout(tooltipTimer.current);
+    };
+  }, []);
 
   const handleClick = () => {
     if (isLongPressTriggered.current) {
@@ -158,9 +184,6 @@ const DockItemComponent: React.FC<DockItemProps> = ({
     onDelete();
   };
 
-  const [showTooltip, setShowTooltip] = useState(false);
-  const tooltipTimer = useRef<number | null>(null);
-
   const handleMouseEnter = () => {
     setIsHovered(true);
     if (!isDragging && !isEditMode) {
@@ -172,11 +195,11 @@ const DockItemComponent: React.FC<DockItemProps> = ({
 
   const handleMouseLeave = () => {
     setIsHovered(false);
-    if (pressTimer) {
-      clearTimeout(pressTimer);
-      setPressTimer(null);
+    if (pressTimerRef.current !== null) {
+      clearTimeout(pressTimerRef.current);
+      pressTimerRef.current = null;
     }
-    if (tooltipTimer.current) {
+    if (tooltipTimer.current !== null) {
       clearTimeout(tooltipTimer.current);
       tooltipTimer.current = null;
     }
@@ -184,7 +207,7 @@ const DockItemComponent: React.FC<DockItemProps> = ({
   };
 
   const handleMouseDownInternal = (e: React.MouseEvent) => {
-    if (tooltipTimer.current) {
+    if (tooltipTimer.current !== null) {
       clearTimeout(tooltipTimer.current);
       tooltipTimer.current = null;
     }
@@ -193,11 +216,11 @@ const DockItemComponent: React.FC<DockItemProps> = ({
     if (onMouseDown) onMouseDown(e);
     isLongPressTriggered.current = false;
     if (onLongPress && !isEditMode) {
-      const t = window.setTimeout(() => {
+      if (pressTimerRef.current !== null) clearTimeout(pressTimerRef.current);
+      pressTimerRef.current = window.setTimeout(() => {
         isLongPressTriggered.current = true;
         onLongPress();
       }, 600);
-      setPressTimer(t);
     }
   };
 
@@ -230,9 +253,9 @@ const DockItemComponent: React.FC<DockItemProps> = ({
       ref={rootRef}
       onMouseDown={handleMouseDownInternal}
       onMouseUp={() => {
-        if (pressTimer) {
-          clearTimeout(pressTimer);
-          setPressTimer(null);
+        if (pressTimerRef.current !== null) {
+          clearTimeout(pressTimerRef.current);
+          pressTimerRef.current = null;
         }
       }}
     >
@@ -301,6 +324,7 @@ const arePropsEqual = (prev: DockItemProps, next: DockItemProps) => {
   if (
     prev.item.id !== next.item.id ||
     prev.item.name !== next.item.name ||
+    prev.item.url !== next.item.url ||
     prev.item.icon !== next.item.icon ||
     prev.item.iconSmall !== next.item.iconSmall ||
     prev.isEditMode !== next.isEditMode ||

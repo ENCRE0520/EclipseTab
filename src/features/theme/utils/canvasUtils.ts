@@ -16,12 +16,54 @@ export function downloadBlob(blob: Blob, filename: string): void {
 }
 
 /**
- * 将 Blob 复制到剪贴板，格式为 PNG 图片。
+ * 将非 PNG 图片 Blob 按原始分辨率无损转为 PNG Blob（适配浏览器剪贴板 API 仅稳定支持 image/png）。
+ */
+function convertBlobToOriginalPng(blob: Blob): Promise<Blob> {
+    return new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(blob);
+        const img = new Image();
+        img.onload = () => {
+            URL.revokeObjectURL(url);
+            const width = img.naturalWidth || img.width;
+            const height = img.naturalHeight || img.height;
+            if (!width || !height) {
+                reject(new Error('Invalid image dimensions'));
+                return;
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+                reject(new Error('Failed to get canvas 2D context'));
+                return;
+            }
+            ctx.drawImage(img, 0, 0, width, height);
+            canvas.toBlob((pngBlob) => {
+                if (pngBlob) resolve(pngBlob);
+                else reject(new Error('Failed to encode PNG blob'));
+            }, 'image/png');
+        };
+        img.onerror = () => {
+            URL.revokeObjectURL(url);
+            reject(new Error('Failed to decode image blob'));
+        };
+        img.src = url;
+    });
+}
+
+/**
+ * 将 Blob 复制到剪贴板：
+ * - 原始 PNG 直接原样写入，零重新编码；
+ * - JPEG/WebP/SVG 等格式按原始分辨率无损转 PNG 写入，避免剪贴板 API 报错。
  */
 export async function copyBlobToClipboard(blob: Blob): Promise<void> {
     try {
+        const pngBlob = blob.type === 'image/png'
+            ? blob
+            : await convertBlobToOriginalPng(blob);
         await navigator.clipboard.write([
-            new ClipboardItem({ 'image/png': blob })
+            new ClipboardItem({ 'image/png': pngBlob })
         ]);
     } catch (error) {
         console.error('无法将 blob 复制到剪贴板:', error);

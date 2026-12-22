@@ -119,6 +119,10 @@
     mask-repeat: no-repeat;
 }
 
+.glyphFlip {
+    transform: rotate(180deg);
+}
+
 .spinner {
     display: inline-block;
     width: 14px;
@@ -301,77 +305,10 @@
     align-items: center;
     width: 100%;
     max-width: 100%;
-    gap: 10px;
+    gap: 14px;
 }
 
-/* 手动输入模式：紧贴卡片上方的返回与关闭按钮 */
-.manualTopBar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    width: min(calc(100% - 48px), 648px);
-    padding: 0 2px;
-    box-sizing: border-box;
-    margin-bottom: -4px;
-}
-
-.manualNavBtn {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex: none;
-    padding: var(--spacing-padding-extrasmall);
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-default);
-    background: var(--color-bg-primary);
-    box-shadow: var(--shadow-small);
-    color: var(--color-text-primary);
-    cursor: pointer;
-    transition:
-        transform var(--transition-fast),
-        box-shadow var(--transition-fast);
-}
-
-.manualNavBtnInner {
-    display: grid;
-    place-items: center;
-    width: 30px;
-    height: 30px;
-    border-radius: var(--radius-default-in);
-    background: var(--color-bg-secondary);
-    box-shadow: var(--shadow-small);
-    transition: background var(--transition-fast);
-}
-
-.manualNavBtnInner .glyph {
-    width: 16px;
-    height: 16px;
-}
-
-.manualNavBtn:hover:not(:disabled) {
-    transform: scale(1.04);
-    box-shadow: var(--shadow-medium);
-}
-
-.manualNavBtn:hover:not(:disabled) .manualNavBtnInner {
-    background: var(--color-bg-tertiary);
-}
-
-[data-theme="default"] .manualNavBtn:hover:not(:disabled) .manualNavBtnInner {
-    background: var(--white-alpha-85);
-}
-
-.manualNavBtn:active:not(:disabled) {
-    transform: scale(0.95);
-    transition: transform var(--transition-instant);
-}
-
-.manualNavBtn:disabled {
-    opacity: var(--opacity-disabled);
-    cursor: default;
-}
-
-/* 书签 / AI 面板头部：左侧返回 + 中间标题 + 右侧关闭 */
+/* 书签 / AI 面板头部：轻量返回 + 居中标题 + 轻量关闭 */
 .panelHeader {
     display: flex;
     align-items: center;
@@ -398,12 +335,12 @@
     padding: 0;
     border: none;
     border-radius: var(--radius-small);
-    background: var(--color-bg-primary);
-    box-shadow: var(--shadow-small);
-    color: var(--color-text-primary);
+    background: transparent;
+    color: var(--color-text-secondary);
     cursor: pointer;
     transition:
         background var(--transition-fast),
+        color var(--transition-fast),
         transform var(--transition-instant);
 }
 
@@ -413,15 +350,12 @@
 }
 
 .panelActionBtn:hover:not(:disabled) {
-    background: var(--color-bg-tertiary);
-}
-
-[data-theme="default"] .panelActionBtn:hover:not(:disabled) {
-    background: var(--white-alpha-85);
+    background: var(--color-bg-primary);
+    color: var(--color-text-primary);
 }
 
 .panelActionBtn:active:not(:disabled) {
-    transform: scale(0.94);
+    transform: scale(0.92);
 }
 
 .panelActionBtn:disabled {
@@ -456,68 +390,222 @@
     white-space: nowrap;
 }
 
-/* ===== 手动输入卡片横排与自定义滚动条 ===== */
+/* ===== 多卡片横排容器（隐藏丑陋滚动条 + 边缘柔化渐变 + 两侧切页箭头 + 底部圆点指示器） ===== */
+.cardsViewport {
+    position: relative;
+    width: 100%;
+    min-width: 0;
+}
+
 .cardsArea {
     display: flex;
     align-items: stretch;
     justify-content: safe center;
-    gap: var(--spacing-gap-large);
+    gap: 16px;
     width: 100%;
     box-sizing: border-box;
     min-width: 0;
     overflow-x: auto;
     overflow-y: visible;
-    padding: 16px clamp(24px, 4vw, 48px) 22px;
-    scrollbar-width: thin;
-    scrollbar-color: var(--black-alpha-20) transparent;
+    padding: 14px clamp(28px, 5vw, 64px) 16px;
+    scroll-snap-type: x proximity;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
 }
 
-.cardsArea::-webkit-scrollbar,
-.bookmarkTree::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
-}
-
-.cardsArea::-webkit-scrollbar-track,
-.bookmarkTree::-webkit-scrollbar-track {
-    background: transparent;
-    margin: 0 24px;
-}
-
-.bookmarkTree::-webkit-scrollbar-track {
-    margin: 6px 0;
-}
-
-.cardsArea::-webkit-scrollbar-thumb,
-.bookmarkTree::-webkit-scrollbar-thumb {
-    background: var(--black-alpha-18);
-    border-radius: 999px;
-    transition: background var(--transition-fast);
-}
-
-.cardsArea::-webkit-scrollbar-thumb:hover,
-.bookmarkTree::-webkit-scrollbar-thumb:hover {
-    background: var(--black-alpha-30);
-}
-
-.cardsArea::-webkit-scrollbar-button,
-.bookmarkTree::-webkit-scrollbar-button {
+.cardsArea::-webkit-scrollbar {
     display: none;
 }
 
-[data-theme="dark"] .cardsArea::-webkit-scrollbar-thumb,
-[data-theme="dark"] .bookmarkTree::-webkit-scrollbar-thumb,
-[data-theme="default"][data-background-brightness="dark"] .cardsArea::-webkit-scrollbar-thumb {
-    background: var(--white-alpha-25);
+/* 仅在内容溢出方向柔和渐隐边缘，彻底消除生硬裁切感 */
+.cardsArea[data-fade-left="true"]:not([data-fade-right="true"]) {
+    mask-image: linear-gradient(to right, transparent 0, #000 44px, #000 100%);
+    -webkit-mask-image: linear-gradient(to right, transparent 0, #000 44px, #000 100%);
 }
 
-[data-theme="dark"] .cardsArea::-webkit-scrollbar-thumb:hover,
-[data-theme="dark"] .bookmarkTree::-webkit-scrollbar-thumb:hover,
-[data-theme="default"][data-background-brightness="dark"] .cardsArea::-webkit-scrollbar-thumb:hover {
-    background: var(--white-alpha-40);
+.cardsArea[data-fade-right="true"]:not([data-fade-left="true"]) {
+    mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 44px), transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 44px), transparent 100%);
 }
 
-/* ===== 底部操作栏（统一胶囊：左侧 + 添加卡片 | 分隔线 | 目标空间选择按钮 | 全部添加） ===== */
+.cardsArea[data-fade-left="true"][data-fade-right="true"] {
+    mask-image: linear-gradient(to right, transparent 0, #000 44px, #000 calc(100% - 44px), transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, transparent 0, #000 44px, #000 calc(100% - 44px), transparent 100%);
+}
+
+/* 左右切页悬浮箭头：仅在对应方向有更多卡片时浮现 */
+.scrollNavBtn {
+    position: absolute;
+    top: 50%;
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 3px;
+    border: 1px solid var(--color-border);
+    border-radius: 999px;
+    background: var(--color-bg-primary);
+    box-shadow: var(--shadow-medium);
+    color: var(--color-text-primary);
+    cursor: pointer;
+    transform: translateY(-50%) scale(1);
+    transition:
+        opacity 180ms var(--ease-smooth),
+        transform 180ms cubic-bezier(0.23, 1, 0.32, 1),
+        box-shadow var(--transition-fast);
+}
+
+.scrollNavLeft {
+    left: 14px;
+}
+
+.scrollNavRight {
+    right: 14px;
+}
+
+.scrollNavBtn[data-visible="false"] {
+    opacity: 0;
+    transform: translateY(-50%) scale(0.86);
+    pointer-events: none;
+}
+
+.scrollNavBtn[data-visible="true"] {
+    opacity: 1;
+}
+
+.scrollNavBtn:hover {
+    transform: translateY(-50%) scale(1.06);
+}
+
+.scrollNavBtn:active {
+    transform: translateY(-50%) scale(0.94);
+}
+
+.scrollNavBtnInner {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 999px;
+    background: var(--color-bg-secondary);
+    box-shadow: var(--shadow-small);
+    transition: background var(--transition-fast);
+}
+
+.scrollNavBtnInner .glyph {
+    width: 15px;
+    height: 15px;
+}
+
+.scrollNavBtn:hover .scrollNavBtnInner {
+    background: var(--color-bg-tertiary);
+}
+
+[data-theme="default"] .scrollNavBtn:hover .scrollNavBtnInner {
+    background: var(--white-alpha-85);
+}
+
+/* 替代丑陋横向滚动条的极简分页圆点 / 微型进度指示器 */
+.cardIndicatorBar {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 14px;
+    margin-top: -6px;
+}
+
+.cardDots {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+}
+
+.cardDot {
+    width: 6px;
+    height: 6px;
+    padding: 0;
+    border: none;
+    border-radius: 999px;
+    background: var(--black-alpha-25);
+    cursor: pointer;
+    transition:
+        width 220ms cubic-bezier(0.23, 1, 0.32, 1),
+        background-color 180ms var(--ease-smooth),
+        transform var(--transition-instant);
+}
+
+.cardDot:hover {
+    background: var(--black-alpha-40);
+}
+
+.cardDot[data-active="true"] {
+    width: 18px;
+    background: var(--color-text-primary);
+}
+
+[data-theme="dark"] .cardDot,
+[data-theme="default"][data-background-brightness="dark"] .cardDot {
+    background: var(--white-alpha-30);
+}
+
+[data-theme="dark"] .cardDot:hover,
+[data-theme="default"][data-background-brightness="dark"] .cardDot:hover {
+    background: var(--white-alpha-50);
+}
+
+[data-theme="dark"] .cardDot[data-active="true"],
+[data-theme="default"][data-background-brightness="dark"] .cardDot[data-active="true"] {
+    background: var(--white);
+}
+
+.cardMiniProgress {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.cardMiniTrack {
+    position: relative;
+    width: 108px;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--black-alpha-15);
+    overflow: hidden;
+}
+
+.cardMiniThumb {
+    display: block;
+    width: 33.333%;
+    height: 100%;
+    border-radius: 999px;
+    background: var(--color-text-primary);
+    transition: transform 120ms linear;
+}
+
+.cardMiniCount {
+    font-size: var(--font-size-label);
+    font-weight: var(--font-weight-medium);
+    font-variant-numeric: tabular-nums;
+    color: var(--color-text-secondary);
+}
+
+[data-theme="dark"] .cardMiniTrack,
+[data-theme="default"][data-background-brightness="dark"] .cardMiniTrack {
+    background: var(--white-alpha-20);
+}
+
+[data-theme="dark"] .cardMiniThumb,
+[data-theme="default"][data-background-brightness="dark"] .cardMiniThumb {
+    background: var(--white);
+}
+
+[data-theme="default"][data-background-brightness="dark"] .cardMiniCount {
+    color: var(--white-alpha-80);
+}
+
+/* ===== 底部操作栏（统一胶囊：[ ← ] | [ + ] [ Add to Space ▾ ] [ Add All (N) ] | [ × ]） ===== */
 .bottomBar {
     position: relative;
     display: inline-flex;
@@ -532,7 +620,7 @@
     box-shadow: var(--shadow-combined);
 }
 
-.addCardBtn {
+.barIconBtn {
     display: grid;
     place-items: center;
     flex: none;
@@ -550,21 +638,26 @@
         transform var(--transition-instant);
 }
 
-.addCardBtn .glyph {
+.barIconBtn .glyph {
     width: 16px;
     height: 16px;
 }
 
-.addCardBtn:hover {
+.barIconBtn:hover:not(:disabled) {
     background: var(--color-bg-tertiary);
 }
 
-[data-theme="default"] .addCardBtn:hover {
+[data-theme="default"] .barIconBtn:hover:not(:disabled) {
     background: var(--white-alpha-85);
 }
 
-.addCardBtn:active {
+.barIconBtn:active:not(:disabled) {
     transform: scale(0.94);
+}
+
+.barIconBtn:disabled {
+    opacity: var(--opacity-disabled);
+    cursor: default;
 }
 
 .bottomBarDivider {
@@ -671,17 +764,36 @@
     scrollbar-color: var(--black-alpha-20) transparent;
 }
 
-.spaceMenuInner::-webkit-scrollbar {
-    width: 5px;
+.spaceMenuInner::-webkit-scrollbar,
+.bookmarkTree::-webkit-scrollbar {
+    width: 6px;
 }
 
-.spaceMenuInner::-webkit-scrollbar-track {
+.spaceMenuInner::-webkit-scrollbar-track,
+.bookmarkTree::-webkit-scrollbar-track {
     background: transparent;
+    margin: 6px 0;
 }
 
-.spaceMenuInner::-webkit-scrollbar-thumb {
+.spaceMenuInner::-webkit-scrollbar-thumb,
+.bookmarkTree::-webkit-scrollbar-thumb {
     background: var(--black-alpha-18);
     border-radius: 999px;
+}
+
+.spaceMenuInner::-webkit-scrollbar-thumb:hover,
+.bookmarkTree::-webkit-scrollbar-thumb:hover {
+    background: var(--black-alpha-30);
+}
+
+.spaceMenuInner::-webkit-scrollbar-button,
+.bookmarkTree::-webkit-scrollbar-button {
+    display: none;
+}
+
+[data-theme="dark"] .spaceMenuInner::-webkit-scrollbar-thumb,
+[data-theme="dark"] .bookmarkTree::-webkit-scrollbar-thumb {
+    background: var(--white-alpha-25);
 }
 
 .spaceOption {
@@ -1077,10 +1189,11 @@
     height: 1px;
 }
 
-/* ===== 手动输入卡片（进出场由 animations.ts 控制，兄弟卡片位移由 FLIP GPU 平移控制） ===== */
+/* ===== 手动输入卡片（更紧凑的 296px 卡片宽度 + 焦点高亮 + FLIP 平移） ===== */
 .cardWrapper {
     flex-shrink: 0;
-    width: min(312px, calc(100vw - 64px));
+    width: min(296px, calc(100vw - 64px));
+    scroll-snap-align: center;
     will-change: transform;
 }
 
@@ -1101,6 +1214,19 @@
     box-sizing: border-box;
     color: var(--color-text-primary);
     position: relative;
+    transition:
+        transform 200ms cubic-bezier(0.23, 1, 0.32, 1),
+        box-shadow 200ms var(--ease-smooth),
+        border-color 200ms var(--ease-smooth);
+}
+
+.card:hover {
+    transform: translateY(-2px);
+}
+
+.card:focus-within {
+    border-color: var(--blue-focus);
+    box-shadow: var(--shadow-medium);
 }
 
 .cardHeader {
@@ -1373,7 +1499,11 @@
     }
 
     .stage {
-        padding-block: 68px 24px;
+        padding-block: 24px;
+    }
+
+    .scrollNavBtn {
+        display: none;
     }
 }
 

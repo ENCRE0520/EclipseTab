@@ -100,6 +100,9 @@ async function fetchSuggestions(query: string, signal?: AbortSignal): Promise<st
         // 静默失败
     }
 
+    // 如果请求已被取消，不再回退请求百度 API
+    if (signal?.aborted) return [];
+
     // 备选：百度 API
     try {
         const response = await fetch(SUGGESTION_API.baidu.buildUrl(trimmedQuery), {
@@ -118,61 +121,93 @@ async function fetchSuggestions(query: string, signal?: AbortSignal): Promise<st
     return [];
 }
 
+// 会话级建议缓存（最多 50 条），避免退格/重复输入反复发请求
+const suggestionCache = new Map<string, string[]>();
+const MAX_CACHE_ENTRIES = 50;
+
+function cacheSuggestions(key: string, items: string[]): void {
+    if (suggestionCache.has(key)) {
+        suggestionCache.delete(key);
+    } else if (suggestionCache.size >= MAX_CACHE_ENTRIES) {
+        const oldestKey = suggestionCache.keys().next().value;
+        if (oldestKey !== undefined) suggestionCache.delete(oldestKey);
+    }
+    suggestionCache.set(key, items);
+}
+
 /**
  * 搜索建议 Hook
  * 使用 fetch API 获取搜索建议（需要浏览器扩展权限）
  * 
  * 特性:
  * - 300ms 防抖
- * - 竞态条件处理
- * - Google/百度 API 自动降级
+ * - 竞态条件处理（单调递增序号）
+ * - 会话缓存 + 取消短路 + Google/百度 API 自动降级
  */
 export function useSearchSuggestions(query: string): UseSearchSuggestionsResult {
     const [suggestions, setSuggestions] = useState<string[]>([]);
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState<Error | null>(null);
-    const latestRequestRef = useRef<string>('');
+    const requestSeqRef = useRef<number>(0);
     const abortControllerRef = useRef<AbortController | null>(null);
 
     const fetchWithDebounce = useCallback(async (searchQuery: string) => {
         const trimmedQuery = searchQuery.trim();
 
-        // 如果查询内容为空，清空建议列表
+        // 如果查询内容为空，清空建议列表并取消进行中的请求
         if (!trimmedQuery) {
+            requestSeqRef.current += 1;
+            if (abortControllerRef.current) {
+                abortControllerRef.current.abort();
+                abortControllerRef.current = null;
+            }
             setSuggestions([]);
             setError(null);
-            latestRequestRef.current = `cleared_${Date.now()}`;
+            setIsLoading(false);
             return;
         }
 
-        // 跟踪当前请求以处理竞态条件
-        const currentRequestId = `req_${Date.now()}`;
-        latestRequestRef.current = currentRequestId;
+        // 命中会话缓存直接返回
+        const cached = suggestionCache.get(trimmedQuery);
+        if (cached) {
+            requestSeqRef.current += 1;
+            setSuggestions(cached);
+            setError(null);
+            setIsLoading(false);
+            return;
+        }
+
+        // 跟踪当前请求以处理竞态条件（单调递增序号避免同毫秒碰撞）
+        const currentRequestId = ++requestSeqRef.current;
 
         // 如果存在之前的请求，则将其取消
         if (abortControllerRef.current) {
             abortControllerRef.current.abort();
         }
-        abortControllerRef.current = new AbortController();
+        const controller = new AbortController();
+        abortControllerRef.current = controller;
 
         setIsLoading(true);
         setError(null);
 
         try {
-            const results = await fetchSuggestions(trimmedQuery, abortControllerRef.current?.signal);
+            const results = await fetchSuggestions(trimmedQuery, controller.signal);
+            const limited = results.slice(0, 10);
+            if (limited.length > 0) {
+                cacheSuggestions(trimmedQuery, limited);
+            }
 
             // 仅当这仍然是最新请求时才更新状态
-            if (latestRequestRef.current === currentRequestId) {
-                // Limit to 10 suggestions
-                setSuggestions(results.slice(0, 10));
+            if (requestSeqRef.current === currentRequestId) {
+                setSuggestions(limited);
             }
         } catch (err) {
-            if (latestRequestRef.current === currentRequestId) {
+            if (requestSeqRef.current === currentRequestId) {
                 setError(err instanceof Error ? err : new Error('Failed to fetch suggestions'));
                 setSuggestions([]);
             }
         } finally {
-            if (latestRequestRef.current === currentRequestId) {
+            if (requestSeqRef.current === currentRequestId) {
                 setIsLoading(false);
             }
         }

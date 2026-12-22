@@ -208,9 +208,14 @@ export const useDragBase = <T extends BaseDragState>(
     useEffect(() => { itemsRef.current = items; }, [items]);
     // placeholderRef 现在由 setPlaceholderIndex 同步更新，不需要 useEffect
 
-    // 切换 body class
+    // 切换 body class，并在卸载时确保清理
     useEffect(() => {
         toggleDraggingClass(dragState.isDragging);
+        return () => {
+            if (dragState.isDragging) {
+                toggleDraggingClass(false);
+            }
+        };
     }, [dragState.isDragging]);
 
     // 捕获布局快照
@@ -323,10 +328,17 @@ export const useDragBase = <T extends BaseDragState>(
         });
     }, [setDragState]);
 
+    const resetStateRef = useRef(options.resetState);
+    resetStateRef.current = options.resetState;
+    const onDragEndRef = useRef(onDragEnd);
+    onDragEndRef.current = onDragEnd;
+
     // 处理 ESC 键取消
     useEffect(() => {
+        if (!dragState.isDragging) return;
+
         const handleKeyDown = (e: KeyboardEvent) => {
-            if (e.key === 'Escape' && dragState.isDragging) {
+            if (e.key === 'Escape' && dragRef.current.isDragging) {
                 // 取消拖拽
                 // 首先清理阈值监听器
                 if (thresholdListenerRef.current) {
@@ -334,34 +346,28 @@ export const useDragBase = <T extends BaseDragState>(
                     thresholdListenerRef.current = null;
                 }
 
-                // 为了确保所有的外部监听器都能被恰当地清理
-                // 这里我们触发一个自定义事件来模拟 mouseup，或者调度外部提供的方法
-                // 由于目前架构是通过参数传递 handler 的，我们在组件里直接抛出一个事件更通用
                 const escEvent = new MouseEvent('mouseup', {
                     bubbles: true,
                     cancelable: true,
-                    clientX: dragState.currentPosition.x,
-                    clientY: dragState.currentPosition.y
+                    clientX: dragRef.current.currentPosition.x,
+                    clientY: dragRef.current.currentPosition.y
                 });
                 window.dispatchEvent(escEvent);
 
-                setDragState(options.resetState());
+                setDragState(resetStateRef.current());
                 setPlaceholderIndex(null);
                 hasMovedRef.current = false;
-                if (onDragEnd) onDragEnd();
+                onDragEndRef.current?.();
 
                 performHapticFeedback(20); // 取消操作的振动
             }
         };
 
-        if (dragState.isDragging) {
-            window.addEventListener('keydown', handleKeyDown);
-        }
-
+        window.addEventListener('keydown', handleKeyDown);
         return () => {
             window.removeEventListener('keydown', handleKeyDown);
         };
-    }, [dragState.isDragging, options, onDragEnd, setDragState, setPlaceholderIndex, performHapticFeedback]);
+    }, [dragState.isDragging, setDragState, setPlaceholderIndex, performHapticFeedback]);
 
     return {
         dragState,
