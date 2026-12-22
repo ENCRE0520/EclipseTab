@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useCallback, useMemo } from 'react';
+import React, { createContext, useContext, useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { storage } from '@/shared/utils/storage';
 import { useSystemTheme } from '@/features/theme/hooks/useSystemTheme';
 import { useWallpaperStorage } from '@/features/theme/hooks/useWallpaperStorage';
@@ -6,9 +6,11 @@ import { db } from '@/shared/utils/db';
 import { GRADIENT_PRESETS, SKY_TIME_PRESETS, getSkyGradientForMode, getTimeOfDayDefaultGradient, isSkyTimeMode, parseDebugSkyHour, type SkyTimeMode, type SkyTimePresetName } from '@/features/theme/constants/gradients';
 import { generateTextureDataUrl, getTextureSize, type TextureId } from '@/features/theme/constants/textures';
 import { getTextureColorFromBackground } from '@/features/theme/utils/colorUtils';
+import { recordThemeTransitionOrigin, scheduleThemeDomSync } from '@/features/theme/utils/distortionWave';
 
 export type Theme = 'default' | 'light' | 'dark';
 export type Texture = TextureId;
+export type GlassEffect = 'none' | 'clouds' | 'cloud-sea';
 export type DockPosition = 'center' | 'bottom';
 export type IconSize = 'large' | 'small';
 
@@ -29,7 +31,11 @@ interface ThemeDataContextType {
     solidId: string | null;
     skyTimeMode: SkyTimeMode;
     defaultSkyGradient: string;
+    isUsingDefaultSky: boolean;
     texture: Texture;
+    glassEffect: GlassEffect;
+    showCloudSky: boolean;
+    showCloudSea: boolean;
     wallpaperId: string | null;
     backgroundValue: string;
     backgroundBaseValue: string;
@@ -56,6 +62,7 @@ interface ThemeActionsContextType {
     setSolidId: (solidId: string | null) => void;
     setSkyTimeMode: (mode: SkyTimeMode) => void;
     setTexture: (texture: Texture) => void;
+    setGlassEffect: (effect: GlassEffect) => void;
     setWallpaperId: (id: string) => Promise<void>;
     setDockPosition: (position: DockPosition) => void;
     setIconSize: (size: IconSize) => void;
@@ -224,6 +231,11 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return (storage.getTexture() as Texture) || 'none';
     });
 
+    const [glassEffect, setGlassEffectState] = useState<GlassEffect>(() => {
+        const saved = storage.getGlassEffect();
+        return saved === 'clouds' || saved === 'cloud-sea' ? saved : 'none';
+    });
+
     // Dock 布局设置
     const [dockPosition, setDockPositionState] = useState<DockPosition>(() => {
         return storage.getDockPosition();
@@ -249,10 +261,20 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return parseDebugSkyHour(params.get('skyTime'));
     });
 
-    // 模糊主题默认背景：支持自动跟随时间，或在设置面板中切换并锁定指定时段
-    const [dynamicDefaultGradient, setDynamicDefaultGradient] = useState<string>(() =>
-        debugSkyHour !== null ? getTimeOfDayDefaultGradient(debugSkyHour) : getSkyGradientForMode(skyTimeMode)
+    // 模糊主题默认背景：自动模式下每分钟同步一次，锁定/调试时段同步派生避免拆成两次渲染
+    const [autoSkyGradient, setAutoSkyGradient] = useState<string>(() =>
+        getSkyGradientForMode('auto')
     );
+
+    const dynamicDefaultGradient = useMemo(() => {
+        if (debugSkyHour !== null) {
+            return getTimeOfDayDefaultGradient(debugSkyHour);
+        }
+        if (skyTimeMode !== 'auto') {
+            return getSkyGradientForMode(skyTimeMode);
+        }
+        return autoSkyGradient;
+    }, [debugSkyHour, skyTimeMode, autoSkyGradient]);
 
     useEffect(() => {
         let playbackTimer: number | null = null;
@@ -297,15 +319,13 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }, []);
 
     useEffect(() => {
+        if (!isUsingDynamicDefaultGradient || skyTimeMode !== 'auto' || debugSkyHour !== null) return;
+
         const syncGradient = () => {
-            setDynamicDefaultGradient(
-                debugSkyHour !== null ? getTimeOfDayDefaultGradient(debugSkyHour) : getSkyGradientForMode(skyTimeMode)
-            );
+            setAutoSkyGradient(getSkyGradientForMode('auto'));
         };
 
         syncGradient();
-        if (!isUsingDynamicDefaultGradient || skyTimeMode !== 'auto' || debugSkyHour !== null) return;
-
         const intervalId = window.setInterval(syncGradient, 60_000);
         const handleVisibilityChange = () => {
             if (document.visibilityState === 'visible') {
@@ -320,18 +340,27 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         };
     }, [isUsingDynamicDefaultGradient, skyTimeMode, debugSkyHour]);
 
-    // 如果 ID 存在，从数据库加载壁纸
+    const loadedWallpaperIdRef = useRef<string | null>(null);
+    const wallpaperLoadSeqRef = useRef(0);
+
+    // 首次挂载或外部更新 wallpaperId 时从数据库加载壁纸（避免与 setWallpaperId 重复加载并创建双份 blob URL）
     useEffect(() => {
-        if (wallpaperId) {
-            // 需要获取完整的 WallpaperItem 以读取 type
-            db.get(wallpaperId).then(item => {
-                if (item) {
-                    const url = createWallpaperUrl(item.data);
-                    setWallpaperState(url);
-                    setWallpaperType(item.type || 'image');
-                }
-            });
+        if (!wallpaperId) {
+            loadedWallpaperIdRef.current = null;
+            return;
         }
+        if (loadedWallpaperIdRef.current === wallpaperId) return;
+
+        const seq = ++wallpaperLoadSeqRef.current;
+        db.get(wallpaperId).then(item => {
+            if (seq !== wallpaperLoadSeqRef.current) return;
+            if (item) {
+                loadedWallpaperIdRef.current = wallpaperId;
+                const url = createWallpaperUrl(item.data);
+                setWallpaperState(url);
+                setWallpaperType(item.type || 'image');
+            }
+        });
     }, [wallpaperId, createWallpaperUrl]);
 
     // 更新手动主题
@@ -353,21 +382,26 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     // 更新壁纸
     const setWallpaper = useCallback((wp: string | null) => {
+        wallpaperLoadSeqRef.current += 1;
         setWallpaperState(wp);
         if (!wp) {
+            loadedWallpaperIdRef.current = null;
             setWallpaperIdState(null);
             storage.saveWallpaperId(null);
         }
     }, []);
 
-    // 通过 ID 设置壁纸 (从画廊)
+    // 通过 ID 设置壁纸 (从画廊)：先读取数据再一次性提交状态，避免 wallpaperId 与 wallpaper 拆成两次渲染
     const setWallpaperId = useCallback(async (id: string) => {
-        setWallpaperIdState(id);
-        storage.saveWallpaperId(id);
-        // 需要获取完整的 WallpaperItem 以读取 type
+        const seq = ++wallpaperLoadSeqRef.current;
         const item = await db.get(id);
+        if (seq !== wallpaperLoadSeqRef.current) return;
         if (item) {
             const url = createWallpaperUrl(item.data);
+            loadedWallpaperIdRef.current = id;
+            recordThemeTransitionOrigin();
+            setWallpaperIdState(id);
+            storage.saveWallpaperId(id);
             setWallpaperState(url);
             setWallpaperType(item.type || 'image');
         }
@@ -424,6 +458,11 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         // 但让我们把这个交给 UI 处理程序或用户选择。
     }, []);
 
+    const setGlassEffect = useCallback((newEffect: GlassEffect) => {
+        setGlassEffectState(newEffect);
+        storage.saveGlassEffect(newEffect);
+    }, []);
+
     // 更新 Dock 位置
     const setDockPosition = useCallback((position: DockPosition) => {
         setDockPositionState(position);
@@ -442,9 +481,19 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         storage.saveOpenInNewTab(open);
     }, []);
 
-    // 将主题应用到文档
+    const hasAppliedInitialThemeRef = useRef(false);
+
+    // 将主题应用到文档（非首次挂载时跟随波纹揭示起点同步，避免 UI 主题在波纹触发前提前切换完成）
     useEffect(() => {
-        document.documentElement.setAttribute('data-theme', theme);
+        const applyTheme = () => {
+            document.documentElement.setAttribute('data-theme', theme);
+        };
+        if (!hasAppliedInitialThemeRef.current) {
+            hasAppliedInitialThemeRef.current = true;
+            applyTheme();
+            return;
+        }
+        scheduleThemeDomSync('data-theme', applyTheme);
     }, [theme]);
 
     // 将壁纸或渐变/纯色/纹理应用到 body 背景
@@ -532,15 +581,19 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
         let cancelled = false;
 
-        // 仅对默认主题检测背景亮度
+        // 仅对默认主题检测背景亮度（同步波纹揭示时机，避免文字配色提前跳变）
         if (isDefaultTheme && backgroundBaseValue) {
             isBackgroundLight(backgroundBaseValue, wallpaperType).then(isLight => {
                 if (!cancelled) {
-                    root.setAttribute('data-background-brightness', isLight ? 'light' : 'dark');
+                    scheduleThemeDomSync('data-background-brightness', () => {
+                        root.setAttribute('data-background-brightness', isLight ? 'light' : 'dark');
+                    });
                 }
             });
         } else {
-            root.removeAttribute('data-background-brightness');
+            scheduleThemeDomSync('data-background-brightness', () => {
+                root.removeAttribute('data-background-brightness');
+            });
         }
 
         // 设置 CSS 变量
@@ -584,6 +637,9 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     // ========================================================================
     // 性能优化: 分离 data 和 actions context values
     // ========================================================================
+    const showCloudSky = isDefaultTheme && !wallpaper && glassEffect === 'clouds';
+    const showCloudSea = isDefaultTheme && !wallpaper && glassEffect === 'cloud-sea';
+
     const dataValue: ThemeDataContextType = useMemo(() => ({
         theme,
         followSystem,
@@ -593,7 +649,11 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         solidId,
         skyTimeMode,
         defaultSkyGradient: dynamicDefaultGradient,
+        isUsingDefaultSky: isUsingDynamicDefaultGradient,
         texture,
+        glassEffect,
+        showCloudSky,
+        showCloudSea,
         wallpaperId,
         backgroundValue,
         backgroundBaseValue,
@@ -604,7 +664,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         dockPosition,
         iconSize,
         openInNewTab,
-    }), [theme, followSystem, wallpaper, wallpaperType, gradientId, solidId, skyTimeMode, dynamicDefaultGradient, texture, wallpaperId, backgroundValue, backgroundBaseValue, backgroundTextureValue, backgroundTextureTileSize, backgroundGlobeColor, backgroundBlendMode, dockPosition, iconSize, openInNewTab]);
+    }), [theme, followSystem, wallpaper, wallpaperType, gradientId, solidId, skyTimeMode, dynamicDefaultGradient, isUsingDynamicDefaultGradient, texture, glassEffect, showCloudSky, showCloudSea, wallpaperId, backgroundValue, backgroundBaseValue, backgroundTextureValue, backgroundTextureTileSize, backgroundGlobeColor, backgroundBlendMode, dockPosition, iconSize, openInNewTab]);
 
     const actionsValue: ThemeActionsContextType = useMemo(() => ({
         setTheme,
@@ -615,11 +675,12 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setSolidId,
         setSkyTimeMode,
         setTexture,
+        setGlassEffect,
         setWallpaperId,
         setDockPosition,
         setIconSize,
         setOpenInNewTab,
-    }), [setTheme, setFollowSystem, setWallpaper, uploadWallpaper, setGradientId, setSolidId, setSkyTimeMode, setTexture, setWallpaperId, setDockPosition, setIconSize, setOpenInNewTab]);
+    }), [setTheme, setFollowSystem, setWallpaper, uploadWallpaper, setGradientId, setSolidId, setSkyTimeMode, setTexture, setGlassEffect, setWallpaperId, setDockPosition, setIconSize, setOpenInNewTab]);
 
     return (
         <ThemeDataContext.Provider value={dataValue}>

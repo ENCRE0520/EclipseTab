@@ -9,6 +9,12 @@
     overflow: hidden;
 }
 
+.layerWrapper {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+}
+
 .layer {
     position: absolute;
     top: 0;

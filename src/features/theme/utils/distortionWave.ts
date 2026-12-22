@@ -24,6 +24,8 @@ export interface BackgroundSnapshotInput {
     textureValue: string | null;
     textureTileSize: string;
     globeColor: string | null;
+    showCloudSky?: boolean;
+    showCloudSea?: boolean;
     blendMode: string;
     containerEl: HTMLElement | null;
 }
@@ -58,6 +60,47 @@ export function consumeThemeTransitionOrigin(): { origin: WaveOrigin; fromUserAc
         },
         fromUserAction,
     };
+}
+
+// ============================================================================
+// 主题 DOM 属性同步器（避免 data-theme / 亮度属性在波纹尚未触发时提前切换完成）
+// ============================================================================
+
+let themeDomHoldActive = false;
+let themeDomHoldFallbackTimer: number | null = null;
+const pendingThemeDomUpdates = new Map<string, () => void>();
+
+export function beginThemeDomHold(fallbackMs = 700): void {
+    if (typeof window === 'undefined') return;
+    themeDomHoldActive = true;
+    if (themeDomHoldFallbackTimer !== null) {
+        window.clearTimeout(themeDomHoldFallbackTimer);
+    }
+    themeDomHoldFallbackTimer = window.setTimeout(() => {
+        flushThemeDomSync();
+    }, fallbackMs);
+}
+
+export function scheduleThemeDomSync(key: string, applyFn: () => void): void {
+    if (!themeDomHoldActive) {
+        applyFn();
+        return;
+    }
+    pendingThemeDomUpdates.set(key, applyFn);
+}
+
+export function flushThemeDomSync(): void {
+    themeDomHoldActive = false;
+    if (themeDomHoldFallbackTimer !== null) {
+        window.clearTimeout(themeDomHoldFallbackTimer);
+        themeDomHoldFallbackTimer = null;
+    }
+    if (pendingThemeDomUpdates.size === 0) return;
+    const tasks = Array.from(pendingThemeDomUpdates.values());
+    pendingThemeDomUpdates.clear();
+    for (const task of tasks) {
+        task();
+    }
 }
 
 // ============================================================================
@@ -336,6 +379,177 @@ function parseTileSizePx(tileSize: string): number | null {
     return match ? parseFloat(match[1]) : null;
 }
 
+function drawTexturePattern(
+    ctx: CanvasRenderingContext2D,
+    texImg: HTMLImageElement,
+    tileSize: string,
+    blendMode: string,
+    width: number,
+    height: number,
+    dpr: number,
+): void {
+    const tilePx = (parseTileSizePx(tileSize) ?? texImg.naturalWidth) * dpr;
+    const tileCanvas = document.createElement('canvas');
+    tileCanvas.width = Math.max(1, Math.round(tilePx));
+    tileCanvas.height = Math.max(1, Math.round(tilePx));
+    const tileCtx = tileCanvas.getContext('2d');
+    if (!tileCtx) return;
+    tileCtx.drawImage(texImg, 0, 0, tileCanvas.width, tileCanvas.height);
+    const pattern = ctx.createPattern(tileCanvas, 'repeat');
+    if (!pattern) return;
+    ctx.save();
+    ctx.globalCompositeOperation = mapBlendModeToCompositeOp(blendMode);
+    const offsetX = ((width - tileCanvas.width) * 0.5) % tileCanvas.width;
+    const offsetY = ((height - tileCanvas.height) * 0.5) % tileCanvas.height;
+    ctx.translate(offsetX, offsetY);
+    ctx.fillStyle = pattern;
+    ctx.fillRect(
+        -offsetX - tileCanvas.width,
+        -offsetY - tileCanvas.height,
+        width + tileCanvas.width * 2,
+        height + tileCanvas.height * 2,
+    );
+    ctx.restore();
+}
+
+function drawLiveCanvasOverlays(
+    ctx: CanvasRenderingContext2D,
+    input: BackgroundSnapshotInput,
+    width: number,
+    height: number,
+): void {
+    if (!input.containerEl) return;
+
+    // 3. 圆点地球纹理层
+    if (input.globeColor) {
+        const globeCanvases = Array.from(
+            input.containerEl.querySelectorAll<HTMLCanvasElement>('canvas[data-bg-layer="globe"]'),
+        );
+        const globeCanvas =
+            globeCanvases.find(
+                (el) => el.width > 0 && el.height > 0 && el.dataset.globeColor === input.globeColor,
+            ) ??
+            [...globeCanvases].reverse().find((el) => el.width > 0 && el.height > 0);
+        if (globeCanvas) {
+            ctx.save();
+            ctx.globalCompositeOperation = mapBlendModeToCompositeOp(input.blendMode);
+            ctx.drawImage(globeCanvas, 0, 0, width, height);
+            ctx.restore();
+        }
+    }
+
+    // 4. 毛玻璃天空云朵 / 云海层
+    if (input.showCloudSky) {
+        const cloudCanvases = Array.from(
+            input.containerEl.querySelectorAll<HTMLCanvasElement>('canvas[data-bg-layer="clouds"]'),
+        );
+        const cloudCanvas = [...cloudCanvases].reverse().find((el) => el.width > 0 && el.height > 0);
+        if (cloudCanvas) {
+            ctx.save();
+            ctx.globalCompositeOperation = 'source-over';
+            ctx.drawImage(cloudCanvas, 0, 0, width, height);
+            ctx.restore();
+        }
+    }
+    if (input.showCloudSea) {
+        const cloudSeaCanvases = Array.from(
+            input.containerEl.querySelectorAll<HTMLCanvasElement>('canvas[data-bg-layer="cloud-sea"]'),
+        );
+        const cloudSeaCanvas = [...cloudSeaCanvases].reverse().find((el) => el.width > 0 && el.height > 0);
+        if (cloudSeaCanvas) {
+            ctx.save();
+            ctx.globalCompositeOperation = 'source-over';
+            ctx.drawImage(cloudSeaCanvas, 0, 0, width, height);
+            ctx.restore();
+        }
+    }
+}
+
+/**
+ * 同步捕获当前已渲染在屏幕上的背景快照（优先使用已加载的 DOM 图片/视频/实时画布与缓存）。
+ * 若所需异步图片/纹理尚未就绪，则返回 null 交由调用方回退到缓存或异步渲染。
+ */
+export function renderBackgroundSnapshotSync(
+    input: BackgroundSnapshotInput,
+    targetCanvas?: HTMLCanvasElement,
+): HTMLCanvasElement | null {
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const width = Math.max(1, Math.round(window.innerWidth * dpr));
+    const height = Math.max(1, Math.round(window.innerHeight * dpr));
+
+    let wallpaperSource: HTMLImageElement | HTMLVideoElement | null = null;
+    if (input.wallpaperUrl) {
+        if (input.isVideo) {
+            const videoEl = input.containerEl?.querySelector<HTMLVideoElement>('video');
+            if (!videoEl || videoEl.readyState < 2 || videoEl.videoWidth <= 0) {
+                return null;
+            }
+            wallpaperSource = videoEl;
+        } else {
+            const cached = imageCache.get(input.wallpaperUrl);
+            if (cached && cached.complete && cached.naturalWidth > 0) {
+                wallpaperSource = cached;
+            } else if (input.containerEl) {
+                const imgs = Array.from(input.containerEl.querySelectorAll<HTMLImageElement>('img'));
+                const liveImg = imgs.find(
+                    (el) => el.complete && el.naturalWidth > 0 && el.getAttribute('src') === input.wallpaperUrl,
+                ) ?? imgs.find((el) => el.complete && el.naturalWidth > 0);
+                if (!liveImg) return null;
+                wallpaperSource = liveImg;
+            } else {
+                return null;
+            }
+        }
+    }
+
+    let texImg: HTMLImageElement | null = null;
+    if (input.textureValue) {
+        const texUrl = extractCssUrl(input.textureValue);
+        if (texUrl) {
+            const cached = imageCache.get(texUrl);
+            if (!cached || !cached.complete || cached.naturalWidth <= 0) {
+                return null;
+            }
+            texImg = cached;
+        }
+    }
+
+    const canvas = targetCanvas ?? document.createElement('canvas');
+    if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+    }
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#1c1c1e';
+    ctx.fillRect(0, 0, width, height);
+
+    if (wallpaperSource) {
+        drawCover(ctx, wallpaperSource, width, height);
+    } else if (input.baseValue) {
+        const drewGradient = drawCssGradient(ctx, input.baseValue, width, height);
+        if (!drewGradient) {
+            ctx.fillStyle = input.baseValue;
+            ctx.fillRect(0, 0, width, height);
+        }
+    }
+
+    if (texImg) {
+        drawTexturePattern(ctx, texImg, input.textureTileSize, input.blendMode, width, height, dpr);
+    }
+
+    drawLiveCanvasOverlays(ctx, input, width, height);
+
+    ctx.restore();
+    return canvas;
+}
+
 /**
  * 将当前背景配置（基础层 + 纹理层 + 地球层）精准绘制到指定离屏 2D Canvas 上。
  */
@@ -445,6 +659,32 @@ export async function renderBackgroundSnapshot(
             ctx.save();
             ctx.globalCompositeOperation = mapBlendModeToCompositeOp(input.blendMode);
             ctx.drawImage(globeCanvas, 0, 0, width, height);
+            ctx.restore();
+        }
+    }
+
+    // 4. 毛玻璃天空云朵 / 云海层
+    if (input.showCloudSky && input.containerEl) {
+        const cloudCanvases = Array.from(
+            input.containerEl.querySelectorAll<HTMLCanvasElement>('canvas[data-bg-layer="clouds"]'),
+        );
+        const cloudCanvas = [...cloudCanvases].reverse().find((el) => el.width > 0 && el.height > 0);
+        if (cloudCanvas) {
+            ctx.save();
+            ctx.globalCompositeOperation = 'source-over';
+            ctx.drawImage(cloudCanvas, 0, 0, width, height);
+            ctx.restore();
+        }
+    }
+    if (input.showCloudSea && input.containerEl) {
+        const cloudSeaCanvases = Array.from(
+            input.containerEl.querySelectorAll<HTMLCanvasElement>('canvas[data-bg-layer="cloud-sea"]'),
+        );
+        const cloudSeaCanvas = [...cloudSeaCanvases].reverse().find((el) => el.width > 0 && el.height > 0);
+        if (cloudSeaCanvas) {
+            ctx.save();
+            ctx.globalCompositeOperation = 'source-over';
+            ctx.drawImage(cloudSeaCanvas, 0, 0, width, height);
             ctx.restore();
         }
     }
@@ -766,12 +1006,74 @@ void main() {
 }
 `;
 
+export function hasLiveAnimatedLayer(input: BackgroundSnapshotInput): boolean {
+    return Boolean(
+        input.showCloudSky ||
+        input.showCloudSea ||
+        input.globeColor ||
+        (input.wallpaperUrl && input.isVideo),
+    );
+}
+
+/**
+ * 为包含实时动画图层（云朵 / 云海 / 地球 / 视频）的背景创建轻量逐帧合成器：
+ * 仅预先渲染一次静态底图，后续每帧只做 2D drawImage 叠加实时画布，供波纹过渡期间无缝更新纹理。
+ */
+export async function createLiveSnapshotUpdater(
+    input: BackgroundSnapshotInput,
+    targetCanvas: HTMLCanvasElement,
+): Promise<(() => HTMLCanvasElement | null) | null> {
+    if (!hasLiveAnimatedLayer(input)) return null;
+
+    const isVideoBg = Boolean(input.wallpaperUrl && input.isVideo);
+    const staticBaseCanvas = isVideoBg
+        ? null
+        : await renderBackgroundSnapshot({
+              ...input,
+              globeColor: null,
+              showCloudSky: false,
+              showCloudSea: false,
+          });
+
+    return () => {
+        const ctx = targetCanvas.getContext('2d');
+        if (!ctx) return null;
+
+        const width = targetCanvas.width;
+        const height = targetCanvas.height;
+        if (width === 0 || height === 0) return null;
+
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = 1;
+
+        if (isVideoBg) {
+            const videoEl = input.containerEl?.querySelector<HTMLVideoElement>('video');
+            if (videoEl && videoEl.readyState >= 2 && videoEl.videoWidth > 0) {
+                ctx.fillStyle = '#1c1c1e';
+                ctx.fillRect(0, 0, width, height);
+                drawCover(ctx, videoEl, width, height);
+            }
+        } else if (staticBaseCanvas) {
+            ctx.drawImage(staticBaseCanvas, 0, 0, width, height);
+        }
+
+        drawLiveCanvasOverlays(ctx, input, width, height);
+        ctx.restore();
+        return targetCanvas;
+    };
+}
+
 export interface PlayWaveOptions {
     prevCanvas: HTMLCanvasElement;
     nextCanvas: HTMLCanvasElement;
+    getPrevFrame?: () => HTMLCanvasElement | null;
+    getNextFrame?: () => HTMLCanvasElement | null;
     origin: WaveOrigin;
     palette: WavePaletteKey;
     durationMs?: number;
+    onRevealStart?: () => void;
     onFinish?: () => void;
 }
 
@@ -802,6 +1104,7 @@ export class DistortionWaveEngine {
 
     private rafId: number | null = null;
     private playing = false;
+    private holding = false;
     private initialized = false;
     private unsupported = false;
 
@@ -924,9 +1227,16 @@ export class DistortionWaveEngine {
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
     }
 
-    /** 将当前正在播放的 WebGL 画面复制到 2D canvas，用于连续快速切换时无缝衔接 */
+    private updateTexture(gl: WebGL2RenderingContext, tex: WebGLTexture, unit: number, source: HTMLCanvasElement): void {
+        gl.activeTexture(gl.TEXTURE0 + unit);
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, source);
+    }
+
+    /** 将当前正在播放或持帧的 WebGL 画面复制到 2D canvas，用于连续快速切换时无缝衔接 */
     public captureCurrentFrame(): HTMLCanvasElement | null {
-        if (!this.playing || this.canvas.width === 0 || this.canvas.height === 0) return null;
+        if ((!this.playing && !this.holding) || this.canvas.width === 0 || this.canvas.height === 0) return null;
         const copy = document.createElement('canvas');
         copy.width = this.canvas.width;
         copy.height = this.canvas.height;
@@ -942,6 +1252,7 @@ export class DistortionWaveEngine {
             this.rafId = null;
         }
         this.playing = false;
+        this.holding = false;
     }
 
     /** 在等待新背景快照期间静止展示上一帧，避免 DOM 切换产生 1 帧闪烁 */
@@ -984,6 +1295,7 @@ export class DistortionWaveEngine {
         gl.uniform1f(this.uniforms.uEdgeStrength, 0);
         gl.uniform1f(this.uniforms.uHairlineOpacity, 0);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
+        this.holding = true;
         return true;
     }
 
@@ -1029,23 +1341,50 @@ export class DistortionWaveEngine {
         gl.uniform1f(this.uniforms.uHairlineOpacity, palette.hairlineOpacity);
 
         this.playing = true;
+        this.holding = false;
         const startTime = performance.now();
+        let revealNotified = false;
 
         const drawFrame = (now: number) => {
             if (!this.playing || !this.gl || !this.uniforms) return;
 
-            const elapsed = now - startTime;
+            const elapsed = Math.max(0, now - startTime);
             const progress = Math.min(1, elapsed / durationMs);
+
+            // 波纹播放期间实时刷新动态背景图层（云朵 / 云海 / 地球 / 视频），避免切换过程中画面停滞
+            if (elapsed > 0) {
+                if (options.getPrevFrame && this.prevTex && progress < 0.85) {
+                    const livePrev = options.getPrevFrame();
+                    if (livePrev) {
+                        this.updateTexture(gl, this.prevTex, 0, livePrev);
+                    }
+                }
+                if (options.getNextFrame && this.nextTex && progress >= 0.08) {
+                    const liveNext = options.getNextFrame();
+                    if (liveNext) {
+                        this.updateTexture(gl, this.nextTex, 1, liveNext);
+                    }
+                }
+            }
 
             gl.uniform1f(this.uniforms.uProgress, progress);
             gl.uniform1f(this.uniforms.uTime, elapsed * 0.001);
             gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+            if (!revealNotified && progress >= 0.11) {
+                revealNotified = true;
+                options.onRevealStart?.();
+            }
 
             if (progress < 1) {
                 this.rafId = requestAnimationFrame(drawFrame);
             } else {
                 this.rafId = null;
                 this.playing = false;
+                if (!revealNotified) {
+                    revealNotified = true;
+                    options.onRevealStart?.();
+                }
                 options.onFinish?.();
             }
         };

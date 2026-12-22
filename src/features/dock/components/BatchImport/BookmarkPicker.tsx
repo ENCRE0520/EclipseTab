@@ -8,6 +8,10 @@ interface BookmarkPickerProps {
     onImport: (bookmarks: BookmarkNode[]) => void;
 }
 
+function formatBookmarkUrl(rawUrl: string): string {
+    return rawUrl.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '');
+}
+
 export function BookmarkPicker({ permission, onImport }: BookmarkPickerProps) {
     const { t } = useLanguage();
     const texts = t.batchImport;
@@ -75,7 +79,10 @@ export function BookmarkPicker({ permission, onImport }: BookmarkPickerProps) {
         <>
             <div className={styles.bookmarkTree} aria-busy={loading}>
                 {message ? (
-                    <div className={styles.bookmarkEmpty} role="status">{message}</div>
+                    <div className={styles.bookmarkEmpty} role="status">
+                        {loading && <span className={styles.spinner} aria-hidden="true" />}
+                        <span>{message}</span>
+                    </div>
                 ) : (
                     tree.map(node => (
                         <BookmarkTreeNode
@@ -90,7 +97,10 @@ export function BookmarkPicker({ permission, onImport }: BookmarkPickerProps) {
                 )}
             </div>
             <footer className={styles.bookmarkFooter}>
-                <span role="status">{texts.selected} ({selected.length})</span>
+                <span className={styles.bookmarkSelectedStat} role="status">
+                    <span>{texts.selected}</span>
+                    <strong className={styles.bookmarkSelectedCount}>{selected.length}</strong>
+                </span>
                 <button type="button" className={`${styles.bottomButton} ${styles.confirmBtn}`} onClick={() => onImport(selected)} disabled={!selected.length}>
                     {texts.importSelected}
                 </button>
@@ -117,11 +127,12 @@ function BookmarkTreeNode({ node, ...options }: BookmarkTreeNodeProps) {
     const selectedCount = bookmarks.filter(bookmark => options.selectedIds.has(bookmark.id)).length;
     const expanded = options.expandedIds.has(node.id);
     const label = node.title || node.url;
+    const isFolder = Boolean(children);
 
     return (
-        <div>
-            <div className={styles.bookmarkItem}>
-                {children && (
+        <div className={styles.bookmarkNode}>
+            <div className={styles.bookmarkItem} data-folder={isFolder || undefined}>
+                {children ? (
                     <button
                         type="button"
                         className={styles.bookmarkToggle}
@@ -129,14 +140,17 @@ function BookmarkTreeNode({ node, ...options }: BookmarkTreeNodeProps) {
                         aria-expanded={expanded}
                         onClick={() => options.onToggleExpand(node.id)}
                     >
-                        <svg width="14" height="14" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                            <path d="M4.5 2.5L8 6L4.5 9.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                            <path d="M4.25 2.5L7.75 6L4.25 9.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
                         </svg>
                     </button>
+                ) : (
+                    <span className={styles.bookmarkIndent} aria-hidden="true" />
                 )}
                 <label className={styles.bookmarkLabel}>
                     <input
                         type="checkbox"
+                        className={styles.bookmarkCheckbox}
                         checked={bookmarks.length > 0 && selectedCount === bookmarks.length}
                         ref={element => {
                             if (element) element.indeterminate = selectedCount > 0 && selectedCount < bookmarks.length;
@@ -144,8 +158,20 @@ function BookmarkTreeNode({ node, ...options }: BookmarkTreeNodeProps) {
                         disabled={!bookmarks.length}
                         onChange={() => options.onToggleSelect(node)}
                     />
+                    <span className={styles.bookmarkNodeIcon} aria-hidden="true">
+                        {isFolder ? (
+                            <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+                                <path d="M2.25 4.25C2.25 3.42 2.92 2.75 3.75 2.75H6.15C6.57 2.75 6.97 2.93 7.25 3.24L8.05 4.13C8.24 4.34 8.51 4.46 8.79 4.46H12.25C13.08 4.46 13.75 5.13 13.75 5.96V11.75C13.75 12.58 13.08 13.25 12.25 13.25H3.75C2.92 13.25 2.25 12.58 2.25 11.75V4.25Z" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" />
+                            </svg>
+                        ) : (
+                            <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                                <circle cx="8" cy="8" r="5.75" stroke="currentColor" strokeWidth="1.3" />
+                                <path d="M2.5 8H13.5M8 2.25C9.55 3.85 10.4 5.85 10.4 8C10.4 10.15 9.55 12.15 8 13.75C6.45 12.15 5.6 10.15 5.6 8C5.6 5.85 6.45 3.85 8 2.25Z" stroke="currentColor" strokeWidth="1.2" />
+                            </svg>
+                        )}
+                    </span>
                     <span className={styles.bookmarkName} title={label}>{label}</span>
-                    {node.url && <span className={styles.bookmarkUrl} title={node.url}>{node.url}</span>}
+                    {node.url && <span className={styles.bookmarkUrl} title={node.url}>{formatBookmarkUrl(node.url)}</span>}
                 </label>
             </div>
             {children && expanded && (

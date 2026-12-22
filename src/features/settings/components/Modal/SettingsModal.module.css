@@ -293,6 +293,10 @@
     z-index: var(--z-base);
 }
 
+.glassEffectHighlight {
+    width: calc((100% - 16px) / 3);
+}
+
 [data-theme='default'] .textureHighlight {
     background: var(--color-bg-tertiary);
 }

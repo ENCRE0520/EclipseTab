@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react';
-import { DEFAULT_THEME_COLORS, Theme, useTheme, Texture } from '@/features/theme/context/ThemeContext';
+import { DEFAULT_THEME_COLORS, Theme, useTheme, Texture, GlassEffect } from '@/features/theme/context/ThemeContext';
 import { useSystemTheme } from '@/features/theme/hooks/useSystemTheme';
 import { useLanguage } from '@/shared/context/LanguageContext';
 import { useZenShelf } from '@/features/shelf/context/ZenShelfContext';
@@ -28,6 +28,8 @@ import slashIcon from '@/assets/icons/slash.svg';
 import circleIcon from '@/assets/icons/texture background/circle-preview.svg';
 import crossIcon from '@/assets/icons/texture background/cross-preview.svg';
 import globeIcon from '@/assets/icons/texture background/globe-preview.svg';
+import cloudIcon from '@/assets/icons/texture background/cloud-preview.svg';
+import cloudSeaIcon from '@/assets/icons/texture background/cloud-sea-preview.svg';
 import { WallpaperGallery } from '@/features/theme/components/WallpaperGallery/WallpaperGallery';
 import { testConnection, uploadToCloud, fullSyncFromCloud, isAutoSyncEnabled, setAutoSyncEnabled } from '@/features/sync/services/syncManager';
 import { getLastSyncTimeLabel } from '@/features/sync/services/syncData';
@@ -205,6 +207,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
         defaultSkyGradient,
         texture,
         setTexture,
+        glassEffect,
+        setGlassEffect,
         dockPosition,
         setDockPosition,
         iconSize,
@@ -280,13 +284,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
     }, [isOpen, isVisible]);
 
     const handleThemeSelect = useCallback((selectedTheme: Theme, event?: React.MouseEvent<HTMLElement>) => {
+        if (!followSystem && theme === selectedTheme) return;
         recordThemeTransitionOrigin(event?.currentTarget, event);
         setTheme(selectedTheme);
         // 不再需要在 handleThemeSelect 中重置 gradientId，因为它现在是独立的
         if (followSystem) {
             setFollowSystem(false);
         }
-    }, [setTheme, followSystem, setFollowSystem]);
+    }, [theme, setTheme, followSystem, setFollowSystem]);
 
     const handleToggleFollowSystem = useCallback((event?: React.MouseEvent<HTMLElement>) => {
         recordThemeTransitionOrigin(event?.currentTarget, event);
@@ -294,8 +299,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
     }, [followSystem, setFollowSystem]);
 
     const handleGradientSelect = useCallback((id: string, event?: React.MouseEvent<HTMLElement>) => {
-        recordThemeTransitionOrigin(event?.currentTarget, event);
         const wasWallpaperActive = Boolean(wallpaper);
+        if (!wasWallpaperActive && id !== 'theme-default' && activeColorId === id) {
+            return;
+        }
+        recordThemeTransitionOrigin(event?.currentTarget, event);
         // 如果有壁纸，只需清除它
         if (wasWallpaperActive) {
             setWallpaper(null);
@@ -314,11 +322,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                 return;
             }
 
-            if (gradientId === id) {
-                // 强制更新逻辑
-                setGradientId('theme-default');
-                requestAnimationFrame(() => setGradientId(id));
-            } else {
+            if (gradientId !== id) {
                 setGradientId(id);
             }
         } else {
@@ -327,9 +331,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
     }, [wallpaper, setWallpaper, gradientId, setGradientId, setSolidId, isDefaultTheme, activeColorId, skyTimeMode, setSkyTimeMode]);
 
     const handleTextureSelect = useCallback((selectedTexture: Texture, event?: React.MouseEvent<HTMLElement>) => {
+        if (texture === selectedTexture) return;
         recordThemeTransitionOrigin(event?.currentTarget, event);
         setTexture(selectedTexture);
-    }, [setTexture]);
+    }, [texture, setTexture]);
+
+    const handleGlassEffectSelect = useCallback((selectedEffect: GlassEffect, event?: React.MouseEvent<HTMLElement>) => {
+        if (glassEffect === selectedEffect) return;
+        recordThemeTransitionOrigin(event?.currentTarget, event);
+        setGlassEffect(selectedEffect);
+    }, [glassEffect, setGlassEffect]);
 
     const saveToStorage = useCallback((key: string, value: string) => {
         localStorage.setItem(key, value);
@@ -681,6 +692,48 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                                                         </button>
                                                     );
                                                 })}
+                                            </div>
+                                        </div>
+
+                                        <div className={`${styles.textureSectionWrapper} ${isDefaultTheme && !wallpaper ? styles.textureSectionWrapperOpen : ''}`}>
+                                            <div className={styles.textureSection}>
+                                                <div
+                                                    className={`${styles.textureHighlight} ${styles.glassEffectHighlight}`}
+                                                    style={{
+                                                        transform: `translateX(${Math.max(0, (['none', 'clouds', 'cloud-sea'] as const).indexOf(glassEffect)) * 100}%)`,
+                                                    }}
+                                                    aria-hidden="true"
+                                                />
+                                                <button
+                                                    className={styles.textureOption}
+                                                    onClick={(e) => handleGlassEffectSelect('none', e)}
+                                                    title={t.settings.noGlassEffect}
+                                                    aria-pressed={glassEffect === 'none'}
+                                                >
+                                                    <div className={styles.texturePreviewNone}>
+                                                        <img src={slashIcon} alt={t.settings.noGlassEffect} width={20} height={20} />
+                                                    </div>
+                                                </button>
+                                                <button
+                                                    className={styles.textureOption}
+                                                    onClick={(e) => handleGlassEffectSelect('clouds', e)}
+                                                    title={t.settings.cloudEffect}
+                                                    aria-pressed={glassEffect === 'clouds'}
+                                                >
+                                                    <div className={styles.texturePreviewNone}>
+                                                        <img src={cloudIcon} alt={t.settings.cloudEffect} width={20} height={20} />
+                                                    </div>
+                                                </button>
+                                                <button
+                                                    className={styles.textureOption}
+                                                    onClick={(e) => handleGlassEffectSelect('cloud-sea', e)}
+                                                    title={t.settings.cloudSeaEffect}
+                                                    aria-pressed={glassEffect === 'cloud-sea'}
+                                                >
+                                                    <div className={styles.texturePreviewNone}>
+                                                        <img src={cloudSeaIcon} alt={t.settings.cloudSeaEffect} width={20} height={20} />
+                                                    </div>
+                                                </button>
                                             </div>
                                         </div>
 

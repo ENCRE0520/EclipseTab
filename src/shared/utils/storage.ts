@@ -35,6 +35,7 @@ interface AppConfig {
   dockPosition: 'center' | 'bottom';
   iconSize: 'large' | 'small';
   texture: string;
+  glassEffect: string;
   gradient: string | null;
   solidGradient: string | null;
   skyTimeMode: string;
@@ -47,6 +48,7 @@ const DEFAULT_CONFIG: AppConfig = {
   dockPosition: 'bottom',
   iconSize: 'large',
   texture: 'point',
+  glassEffect: 'none',
   gradient: null,
   solidGradient: null,
   skyTimeMode: 'auto',
@@ -204,6 +206,14 @@ export const storage = {
 
   saveTexture(texture: string): void {
     this.updateConfig({ texture });
+  },
+
+  getGlassEffect(): string {
+    return this.getConfig().glassEffect || 'none';
+  },
+
+  saveGlassEffect(glassEffect: string): void {
+    this.updateConfig({ glassEffect });
   },
 
   getGradient(): string | null {

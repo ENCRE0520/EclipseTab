@@ -54,6 +54,9 @@ interface Translations {
         skyModeTooltipAuto: string;
         skyModeTooltipLocked: string;
         noTexture: string;
+        noGlassEffect: string;
+        cloudEffect: string;
+        cloudSeaEffect: string;
         confirmDelete: string;
         tabOpeningBehavior: string;
         openInNewTab: string;
@@ -251,6 +254,9 @@ const translations: Record<Language, Translations> = {
             skyModeTooltipAuto: 'Following time · Click to switch & lock',
             skyModeTooltipLocked: 'Locked to {mode} · Click to cycle',
             noTexture: 'No Texture',
+            noGlassEffect: 'No Effect',
+            cloudEffect: 'Clouds',
+            cloudSeaEffect: 'Cloud Sea',
             confirmDelete: 'Delete Confirmation',
             tabOpeningBehavior: 'Open Tabs In',
             openInNewTab: 'New',
@@ -446,6 +452,9 @@ const translations: Record<Language, Translations> = {
             skyModeTooltipAuto: '当前跟随时间 · 点击切换并锁定',
             skyModeTooltipLocked: '已锁定「{mode}」· 点击继续切换',
             noTexture: '无纹理',
+            noGlassEffect: '无效果',
+            cloudEffect: '云朵',
+            cloudSeaEffect: '云海',
             confirmDelete: '删除二次确认',
             tabOpeningBehavior: '新标签页打开',
             openInNewTab: '开启',

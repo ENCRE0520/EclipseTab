@@ -2,11 +2,17 @@ import React from 'react';
 import { useThemeData } from '@/features/theme/context/ThemeContext';
 import {
     DistortionWaveEngine,
+    beginThemeDomHold,
     consumeThemeTransitionOrigin,
+    createLiveSnapshotUpdater,
+    flushThemeDomSync,
     renderBackgroundSnapshot,
+    renderBackgroundSnapshotSync,
     type BackgroundSnapshotInput,
 } from '@/features/theme/utils/distortionWave';
 import { GlobeTexture } from './GlobeTexture';
+import { CloudSkyEffect } from './CloudSkyEffect';
+import { CloudSeaEffect } from './CloudSeaEffect';
 import styles from './Background.module.css';
 
 // 辅助函数：从背景值中提取 URL
@@ -48,13 +54,32 @@ const waitForGlobeCanvas = async (
     }
 };
 
+const waitForCloudCanvas = async (
+    container: HTMLElement | null,
+    layerName: 'clouds' | 'cloud-sea',
+    maxFrames = 12,
+): Promise<void> => {
+    if (!container) return;
+    for (let i = 0; i < maxFrames; i++) {
+        const canvas = container.querySelector<HTMLCanvasElement>(`canvas[data-bg-layer="${layerName}"]`);
+        if (canvas && canvas.width > 0 && canvas.height > 0) {
+            return;
+        }
+        await waitNextFrame();
+    }
+};
+
 export const Background: React.FC = () => {
     const {
         theme,
         gradientId,
         solidId,
         skyTimeMode,
+        isUsingDefaultSky,
         texture,
+        glassEffect,
+        showCloudSky,
+        showCloudSea,
         wallpaper,
         wallpaperId,
         backgroundBaseValue,
@@ -80,8 +105,19 @@ export const Background: React.FC = () => {
     const prevIntentKeyRef = React.useRef<string | null>(null);
     const transitionSeqRef = React.useRef(0);
     const isMountedRef = React.useRef(false);
+    const isWavePendingRef = React.useRef(false);
 
     const [isWaveVisible, setIsWaveVisible] = React.useState(false);
+
+    const showWaveCanvasSync = React.useCallback(() => {
+        waveCanvasRef.current?.classList.remove(styles.waveCanvasHidden);
+        setIsWaveVisible(true);
+    }, []);
+
+    const hideWaveCanvasSync = React.useCallback(() => {
+        waveCanvasRef.current?.classList.add(styles.waveCanvasHidden);
+        setIsWaveVisible(false);
+    }, []);
 
     // 管理基础图层 (淡入淡出，波纹切换时立即切换并由 WebGL 画布接管过渡)
     const [baseLayers, setBaseLayers] = React.useState<Array<{
@@ -107,6 +143,12 @@ export const Background: React.FC = () => {
         visible: boolean;
     }>>([]);
 
+    // 管理毛玻璃主题云朵天空 / 云海图层
+    const [cloudMounted, setCloudMounted] = React.useState<boolean>(showCloudSky);
+    const [cloudVisible, setCloudVisible] = React.useState<boolean>(showCloudSky);
+    const [cloudSeaMounted, setCloudSeaMounted] = React.useState<boolean>(showCloudSea);
+    const [cloudSeaVisible, setCloudSeaVisible] = React.useState<boolean>(showCloudSea);
+
     // 供外部判断当前切换是否应使用即时 DOM 替换（交由 WebGL 波纹过渡）
     const useWaveModeRef = React.useRef(false);
 
@@ -117,6 +159,7 @@ export const Background: React.FC = () => {
         solidId ?? '',
         skyTimeMode,
         texture,
+        glassEffect,
         wallpaper ?? '',
         wallpaperId ?? '',
         wallpaperType,
@@ -131,6 +174,8 @@ export const Background: React.FC = () => {
             textureValue: backgroundTextureValue,
             textureTileSize: backgroundTextureTileSize,
             globeColor: backgroundGlobeColor,
+            showCloudSky,
+            showCloudSea,
             blendMode: backgroundBlendMode,
             containerEl: containerRef.current,
         };
@@ -140,6 +185,8 @@ export const Background: React.FC = () => {
         backgroundTextureValue,
         backgroundTextureTileSize,
         backgroundGlobeColor,
+        showCloudSky,
+        showCloudSea,
         backgroundBlendMode,
     ]);
 
@@ -158,6 +205,7 @@ export const Background: React.FC = () => {
 
         return () => {
             window.clearTimeout(prewarmTimer);
+            flushThemeDomSync();
             engine.destroy();
             waveEngineRef.current = null;
         };
@@ -169,13 +217,16 @@ export const Background: React.FC = () => {
         const handleResize = () => {
             if (timer !== null) window.clearTimeout(timer);
             timer = window.setTimeout(() => {
-                if (waveEngineRef.current?.isPlaying()) return;
+                if (waveEngineRef.current?.isPlaying() || isWavePendingRef.current) return;
+                const seq = transitionSeqRef.current;
                 const snapshotInput: BackgroundSnapshotInput = {
                     ...currentSnapshotInput,
                     containerEl: containerRef.current,
                 };
                 renderBackgroundSnapshot(snapshotInput).then((canvas) => {
-                    prevSnapshotCanvasRef.current = canvas;
+                    if (seq === transitionSeqRef.current) {
+                        prevSnapshotCanvasRef.current = canvas;
+                    }
                 });
             }, 180);
         };
@@ -323,6 +374,60 @@ export const Background: React.FC = () => {
         };
     }, [backgroundGlobeColor]);
 
+    // 3.5 处理毛玻璃主题云朵天空显示与淡入淡出
+    React.useEffect(() => {
+        if (!showCloudSky) {
+            if (useWaveModeRef.current) {
+                setCloudVisible(false);
+                setCloudMounted(false);
+                return;
+            }
+            setCloudVisible(false);
+            const cleanupTimer = setTimeout(() => {
+                setCloudMounted(false);
+            }, 300);
+            return () => clearTimeout(cleanupTimer);
+        }
+
+        setCloudMounted(true);
+        if (useWaveModeRef.current || !isMountedRef.current) {
+            setCloudVisible(true);
+            return;
+        }
+
+        const animTimer = setTimeout(() => {
+            setCloudVisible(true);
+        }, 50);
+        return () => clearTimeout(animTimer);
+    }, [showCloudSky]);
+
+    // 3.6 处理毛玻璃主题云海显示与淡入淡出
+    React.useEffect(() => {
+        if (!showCloudSea) {
+            if (useWaveModeRef.current) {
+                setCloudSeaVisible(false);
+                setCloudSeaMounted(false);
+                return;
+            }
+            setCloudSeaVisible(false);
+            const cleanupTimer = setTimeout(() => {
+                setCloudSeaMounted(false);
+            }, 300);
+            return () => clearTimeout(cleanupTimer);
+        }
+
+        setCloudSeaMounted(true);
+        if (useWaveModeRef.current || !isMountedRef.current) {
+            setCloudSeaVisible(true);
+            return;
+        }
+
+        const animTimer = setTimeout(() => {
+            setCloudSeaVisible(true);
+        }, 50);
+        return () => clearTimeout(animTimer);
+    }, [showCloudSea]);
+
     // 4. 主题 / 背景切换时触发 Distortion Wave 过渡动画
     React.useLayoutEffect(() => {
         const nextInput: BackgroundSnapshotInput = {
@@ -330,18 +435,31 @@ export const Background: React.FC = () => {
             containerEl: containerRef.current,
         };
 
-        // 首次挂载：仅记录基线快照，不播放动画
+        // 首次挂载：先尝试同步捕获基线快照，再异步补齐图片/动态画布，避免首次切换前快照为空
         if (!isMountedRef.current) {
             isMountedRef.current = true;
             prevIntentKeyRef.current = intentKey;
             prevSnapshotInputRef.current = nextInput;
             const seq = ++transitionSeqRef.current;
 
+            const syncInitial = renderBackgroundSnapshotSync(nextInput);
+            if (syncInitial) {
+                prevSnapshotCanvasRef.current = syncInitial;
+            }
+
             const captureInitial = async () => {
                 await waitNextFrame();
                 if (seq !== transitionSeqRef.current) return;
                 if (nextInput.globeColor) {
                     await waitForGlobeCanvas(containerRef.current, nextInput.globeColor);
+                    if (seq !== transitionSeqRef.current) return;
+                }
+                if (nextInput.showCloudSky) {
+                    await waitForCloudCanvas(containerRef.current, 'clouds');
+                    if (seq !== transitionSeqRef.current) return;
+                }
+                if (nextInput.showCloudSea) {
+                    await waitForCloudCanvas(containerRef.current, 'cloud-sea');
                     if (seq !== transitionSeqRef.current) return;
                 }
                 const canvas = await renderBackgroundSnapshot({
@@ -365,9 +483,16 @@ export const Background: React.FC = () => {
         const isIntentionalChange = intentKey !== prevIntentKey || fromUserAction;
         const engine = waveEngineRef.current;
 
-        // 静默天空时段微调、开启减少动态效果或无 WebGL 2 时，沿用柔和淡入淡出
+        // 若非主动切换（如每分钟自动天空微调），且当前已有波纹在准备/播放中，则不中断正在进行的过渡
+        if (!isIntentionalChange && (engine?.isPlaying() || isWavePendingRef.current)) {
+            return;
+        }
+
+        // 静默天空时段微调、开启减少动态效果或无 WebGL 2 时，沿用柔和淡入淡出并立即同步主题属性
         if (!isIntentionalChange || prefersReducedMotion() || !engine) {
             useWaveModeRef.current = false;
+            isWavePendingRef.current = false;
+            flushThemeDomSync();
             const seq = ++transitionSeqRef.current;
             waitNextFrame().then(() => {
                 if (seq !== transitionSeqRef.current) return;
@@ -384,15 +509,24 @@ export const Background: React.FC = () => {
         }
 
         useWaveModeRef.current = true;
+        isWavePendingRef.current = true;
+        beginThemeDomHold();
         const seq = ++transitionSeqRef.current;
 
-        // 若上一次波纹正在播放，截取当前波纹画面作为无缝起点
+        // 优先截取正在播放/持帧的波纹画面；否则在旧 DOM 尚未替换前同步捕获当前实时画面，最后回退到缓存快照
         const interruptedFrame = engine.captureCurrentFrame();
-        const cachedPrevCanvas = interruptedFrame ?? prevSnapshotCanvasRef.current;
+        const livePrevFrame =
+            !interruptedFrame && prevInput
+                ? renderBackgroundSnapshotSync({
+                      ...prevInput,
+                      containerEl: containerRef.current,
+                  })
+                : null;
+        const cachedPrevCanvas = interruptedFrame ?? livePrevFrame ?? prevSnapshotCanvasRef.current;
 
-        // 在异步准备新背景快照前先用上一帧盖住底层 DOM，防止切换瞬间出现 1 帧闪烁
+        // 在浏览器绘制新 DOM 前同步持帧并显示波纹画布，彻底杜绝背景在动画触发前提前切换
         if (cachedPrevCanvas && engine.holdFrame(cachedPrevCanvas)) {
-            setIsWaveVisible(true);
+            showWaveCanvasSync();
         }
 
         const runWave = async () => {
@@ -402,50 +536,97 @@ export const Background: React.FC = () => {
 
             if (seq !== transitionSeqRef.current) return;
 
+            if (!cachedPrevCanvas && prevCanvas && engine.holdFrame(prevCanvas)) {
+                showWaveCanvasSync();
+            }
+
             // 目标背景包含地球纹理时，等待 GlobeTexture 挂载并用目标颜色完成绘制后再截帧
             if (nextInput.globeColor) {
                 await waitForGlobeCanvas(containerRef.current, nextInput.globeColor);
                 if (seq !== transitionSeqRef.current) return;
             }
+            if (nextInput.showCloudSky) {
+                await waitForCloudCanvas(containerRef.current, 'clouds');
+                if (seq !== transitionSeqRef.current) return;
+            }
+            if (nextInput.showCloudSea) {
+                await waitForCloudCanvas(containerRef.current, 'cloud-sea');
+                if (seq !== transitionSeqRef.current) return;
+            }
 
-            const nextCanvas = await renderBackgroundSnapshot({
+            const nextLiveInput: BackgroundSnapshotInput = {
                 ...nextInput,
                 containerEl: containerRef.current,
-            });
+            };
+            const nextCanvas = await renderBackgroundSnapshot(nextLiveInput);
 
             if (seq !== transitionSeqRef.current) return;
 
             if (!prevCanvas) {
                 prevSnapshotCanvasRef.current = nextCanvas;
                 useWaveModeRef.current = false;
-                setIsWaveVisible(false);
+                isWavePendingRef.current = false;
+                flushThemeDomSync();
+                hideWaveCanvasSync();
                 return;
             }
 
-            setIsWaveVisible(true);
+            // 波纹过渡期间持续合成实时动态图层（云朵 / 云海 / 地球 / 视频），避免切换过程中画面先静止再突然开始运动
+            const getNextFrame = await createLiveSnapshotUpdater(nextLiveInput, nextCanvas);
+            if (seq !== transitionSeqRef.current) return;
+
+            const sharesMountedLiveLayer = Boolean(
+                !interruptedFrame &&
+                prevInput &&
+                (
+                    (prevInput.showCloudSky && nextLiveInput.showCloudSky && prevInput.baseValue === nextLiveInput.baseValue) ||
+                    (prevInput.showCloudSea && nextLiveInput.showCloudSea && prevInput.baseValue === nextLiveInput.baseValue) ||
+                    (prevInput.globeColor && prevInput.globeColor === nextLiveInput.globeColor) ||
+                    (prevInput.wallpaperUrl && prevInput.isVideo && nextLiveInput.isVideo && prevInput.wallpaperUrl === nextLiveInput.wallpaperUrl)
+                ),
+            );
+            const getPrevFrame = sharesMountedLiveLayer && prevInput
+                ? await createLiveSnapshotUpdater(
+                      { ...prevInput, containerEl: containerRef.current },
+                      prevCanvas,
+                  )
+                : null;
+            if (seq !== transitionSeqRef.current) return;
+
+            showWaveCanvasSync();
             const started = engine.play({
                 prevCanvas,
                 nextCanvas,
+                getPrevFrame: getPrevFrame ?? undefined,
+                getNextFrame: getNextFrame ?? undefined,
                 origin,
                 palette: theme,
                 durationMs: 1600,
+                onRevealStart: () => {
+                    if (seq !== transitionSeqRef.current) return;
+                    flushThemeDomSync();
+                },
                 onFinish: () => {
                     if (seq !== transitionSeqRef.current) return;
                     prevSnapshotCanvasRef.current = nextCanvas;
                     useWaveModeRef.current = false;
-                    setIsWaveVisible(false);
+                    isWavePendingRef.current = false;
+                    flushThemeDomSync();
+                    hideWaveCanvasSync();
                 },
             });
 
             if (!started) {
                 prevSnapshotCanvasRef.current = nextCanvas;
                 useWaveModeRef.current = false;
-                setIsWaveVisible(false);
+                isWavePendingRef.current = false;
+                flushThemeDomSync();
+                hideWaveCanvasSync();
             }
         };
 
         void runWave();
-    }, [intentKey, currentSnapshotInput, theme]);
+    }, [intentKey, currentSnapshotInput, theme, showWaveCanvasSync, hideWaveCanvasSync]);
 
     return (
         <div ref={containerRef} className={styles.container}>
@@ -531,6 +712,40 @@ export const Background: React.FC = () => {
                     />
                 </div>
             ))}
+
+            {/* 毛玻璃主题实时云朵天空图层 */}
+            {cloudMounted && (
+                <div
+                    className={styles.layerWrapper}
+                    style={{ zIndex: 'var(--z-canvas)' }}
+                >
+                    <CloudSkyEffect
+                        skyTimeMode={skyTimeMode}
+                        isDefaultSky={isUsingDefaultSky}
+                        className={styles.layer}
+                        style={{
+                            opacity: cloudVisible ? 1 : 0,
+                        }}
+                    />
+                </div>
+            )}
+
+            {/* 毛玻璃主题实时云海图层 */}
+            {cloudSeaMounted && (
+                <div
+                    className={styles.layerWrapper}
+                    style={{ zIndex: 'var(--z-canvas)' }}
+                >
+                    <CloudSeaEffect
+                        skyTimeMode={skyTimeMode}
+                        isDefaultSky={isUsingDefaultSky}
+                        className={styles.layer}
+                        style={{
+                            opacity: cloudSeaVisible ? 1 : 0,
+                        }}
+                    />
+                </div>
+            )}
 
             {/* WebGL 2 Distortion Wave 过渡层 */}
             <canvas

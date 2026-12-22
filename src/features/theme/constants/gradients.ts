@@ -161,10 +161,11 @@ export const parseDebugSkyHour = (input: string | number | null | undefined): nu
 };
 
 /**
- * 根据给定时间（Date 或 0–24 小数小时）生成默认模糊主题的动态弧形渐变背景。
- * 各时段之间通过 smoothstep 平滑插值，避免整点跳变。
+ * 根据给定时间（Date 或 0–24 小数小时）计算默认天空的 6 个平滑插值色标（从天顶 0% 到地平线 100%）。
  */
-export const getTimeOfDayDefaultGradient = (dateOrHour: Date | number = new Date()): string => {
+export const getTimeOfDaySkyColors = (
+    dateOrHour: Date | number = new Date(),
+): readonly [string, string, string, string, string, string] => {
     const currentHour = typeof dateOrHour === 'number'
         ? ((dateOrHour % 24) + 24) % 24
         : dateOrHour.getHours() + dateOrHour.getMinutes() / 60;
@@ -191,9 +192,35 @@ export const getTimeOfDayDefaultGradient = (dateOrHour: Date | number = new Date
     const clampedProgress = Math.min(1, Math.max(0, rawProgress));
     const smoothProgress = clampedProgress * clampedProgress * (3 - 2 * clampedProgress);
 
+    return [
+        interpolateHexColor(prev.colors[0], next.colors[0], smoothProgress),
+        interpolateHexColor(prev.colors[1], next.colors[1], smoothProgress),
+        interpolateHexColor(prev.colors[2], next.colors[2], smoothProgress),
+        interpolateHexColor(prev.colors[3], next.colors[3], smoothProgress),
+        interpolateHexColor(prev.colors[4], next.colors[4], smoothProgress),
+        interpolateHexColor(prev.colors[5], next.colors[5], smoothProgress),
+    ];
+};
+
+export const getSkyColorsForMode = (
+    mode: SkyTimeMode,
+    date: Date = new Date(),
+): readonly [string, string, string, string, string, string] => {
+    if (mode === 'auto') {
+        return getTimeOfDaySkyColors(date);
+    }
+    return getTimeOfDaySkyColors(SKY_TIME_PRESETS[mode]);
+};
+
+/**
+ * 根据给定时间（Date 或 0–24 小数小时）生成默认模糊主题的动态弧形渐变背景。
+ * 各时段之间通过 smoothstep 平滑插值，避免整点跳变。
+ */
+export const getTimeOfDayDefaultGradient = (dateOrHour: Date | number = new Date()): string => {
+    const colors = getTimeOfDaySkyColors(dateOrHour);
     const stops: GradientStop[] = DEFAULT_GRADIENT_STOP_POSITIONS.map((position, index) => ({
         position,
-        color: interpolateHexColor(prev.colors[index], next.colors[index], smoothProgress),
+        color: colors[index],
     }));
 
     return createArchedGradient(stops);
