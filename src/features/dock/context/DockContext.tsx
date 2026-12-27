@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { DockItem, SearchEngine } from '@/shared/types';
 import { storage } from '@/shared/utils/storage';
-import { DEFAULT_SEARCH_ENGINE } from '@/features/search/constants/searchEngines';
+import { DEFAULT_SEARCH_ENGINE, SEARCH_ENGINES } from '@/features/search/constants/searchEngines';
 import { generateFolderIcon, fetchIcon } from '@/features/dock/utils/iconFetcher';
 import { useSpaces } from '@/features/spaces/context/SpacesContext';
 import { isPointInRect } from '@/shared/utils/dragMath';
@@ -16,8 +16,14 @@ import { openSafeUrl } from '@/shared/utils/url';
 interface DockDataContextType {
     dockItems: DockItem[];
     selectedSearchEngine: SearchEngine;
+    searchEngines: SearchEngine[];
     setDockItems: React.Dispatch<React.SetStateAction<DockItem[]>>;
     setSelectedSearchEngine: (engine: SearchEngine) => void;
+    addSearchEngine: (engine: { name: string; url: string }) => SearchEngine;
+    updateSearchEngine: (id: string, data: { name: string; url: string }) => void;
+    deleteSearchEngine: (id: string) => void;
+    moveSearchEngine: (id: string, direction: -1 | 1) => void;
+    resetSearchEngines: () => void;
     handleItemSave: (data: Partial<DockItem>, editingItem: DockItem | null) => void;
     handleItemsReorder: (items: DockItem[]) => void;
     handleItemDelete: (item: DockItem) => void;
@@ -79,7 +85,25 @@ export const DockProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // 快捷方式只以 Space 中的 apps 为准。此前这里维护了一个镜像 state，再通过 effect
     // 与 Space 同步；当连续编辑/删除时，较晚到达的旧镜像可能把新结果覆盖掉。
     const dockItems = currentSpace.apps;
-    const [selectedSearchEngine, setSelectedSearchEngineState] = useState<SearchEngine>(DEFAULT_SEARCH_ENGINE);
+    const [searchEngines, setSearchEngines] = useState<SearchEngine[]>(() => {
+        const savedList = storage.getSearchEngines();
+        if (savedList && savedList.length > 0) return savedList;
+        return [...SEARCH_ENGINES, ...storage.getCustomSearchEngines()];
+    });
+    const searchEnginesRef = React.useRef(searchEngines);
+    searchEnginesRef.current = searchEngines;
+    const [selectedSearchEngine, setSelectedSearchEngineState] = useState<SearchEngine>(() => {
+        const savedList = storage.getSearchEngines();
+        const initialList = savedList && savedList.length > 0
+            ? savedList
+            : [...SEARCH_ENGINES, ...storage.getCustomSearchEngines()];
+        const saved = storage.getSearchEngine();
+        if (saved) {
+            const matched = initialList.find(engine => engine.id === saved.id);
+            if (matched) return matched;
+        }
+        return initialList[0] ?? DEFAULT_SEARCH_ENGINE;
+    });
 
     // UI 状态 (中频变化)
     const [isEditMode, setIsEditModeState] = useState(false);
@@ -258,14 +282,14 @@ export const DockProvider: React.FC<{ children: React.ReactNode }> = ({ children
             };
         }
 
-        // 搜索引擎仍使用独立存储
-        const savedEngine = storage.getSearchEngine();
-        if (savedEngine) {
-            setSelectedSearchEngineState(savedEngine);
-        }
     }, []); // 仅首次运行
 
-    // 保存搜索引擎 (dockItems 存储由 SpacesContext 管理)
+    // 保存搜索引擎列表
+    useEffect(() => {
+        storage.saveSearchEngines(searchEngines);
+    }, [searchEngines]);
+
+    // 保存当前选中的搜索引擎 (dockItems 存储由 SpacesContext 管理)
     useEffect(() => {
         storage.saveSearchEngine(selectedSearchEngine);
     }, [selectedSearchEngine]);
@@ -304,6 +328,56 @@ export const DockProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const setSelectedSearchEngine = useCallback((engine: SearchEngine) => {
         setSelectedSearchEngineState(engine);
+    }, []);
+
+    const addSearchEngine = useCallback((data: { name: string; url: string }): SearchEngine => {
+        const newEngine: SearchEngine = {
+            id: `custom-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            name: data.name.trim(),
+            url: data.url.trim(),
+            isCustom: true,
+        };
+        setSearchEngines(prev => [...prev, newEngine]);
+        return newEngine;
+    }, []);
+
+    const updateSearchEngine = useCallback((id: string, data: { name: string; url: string }) => {
+        const nextName = data.name.trim();
+        const nextUrl = data.url.trim();
+        setSearchEngines(prev => prev.map(engine => (
+            engine.id === id ? { ...engine, name: nextName, url: nextUrl } : engine
+        )));
+        setSelectedSearchEngineState(prev => (
+            prev.id === id ? { ...prev, name: nextName, url: nextUrl } : prev
+        ));
+    }, []);
+
+    const deleteSearchEngine = useCallback((id: string) => {
+        const current = searchEnginesRef.current;
+        if (current.length <= 1) return;
+        const nextList = current.filter(engine => engine.id !== id);
+        if (nextList.length === 0) return;
+        setSearchEngines(nextList);
+        setSelectedSearchEngineState(prev => (prev.id === id ? nextList[0] : prev));
+    }, []);
+
+    const moveSearchEngine = useCallback((id: string, direction: -1 | 1) => {
+        setSearchEngines(prev => {
+            const index = prev.findIndex(engine => engine.id === id);
+            const targetIndex = index + direction;
+            if (index === -1 || targetIndex < 0 || targetIndex >= prev.length) return prev;
+            const next = [...prev];
+            [next[index], next[targetIndex]] = [next[targetIndex], next[index]];
+            return next;
+        });
+    }, []);
+
+    const resetSearchEngines = useCallback(() => {
+        const builtInIds = new Set(SEARCH_ENGINES.map(engine => engine.id));
+        const preservedCustom = searchEnginesRef.current.filter(engine => engine.isCustom && !builtInIds.has(engine.id));
+        const nextList = [...SEARCH_ENGINES, ...preservedCustom];
+        setSearchEngines(nextList);
+        setSelectedSearchEngineState(prev => nextList.find(engine => engine.id === prev.id) ?? DEFAULT_SEARCH_ENGINE);
     }, []);
 
     const setOpenFolderId = useCallback((id: string | null) => {
@@ -545,8 +619,14 @@ export const DockProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const dataValue: DockDataContextType = useMemo(() => ({
         dockItems,
         selectedSearchEngine,
+        searchEngines,
         setDockItems,
         setSelectedSearchEngine,
+        addSearchEngine,
+        updateSearchEngine,
+        deleteSearchEngine,
+        moveSearchEngine,
+        resetSearchEngines,
         handleItemSave,
         handleItemsReorder,
         handleItemDelete,
@@ -558,7 +638,14 @@ export const DockProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }), [
         dockItems,
         selectedSearchEngine,
+        searchEngines,
         setDockItems,
+        setSelectedSearchEngine,
+        addSearchEngine,
+        updateSearchEngine,
+        deleteSearchEngine,
+        moveSearchEngine,
+        resetSearchEngines,
         handleItemSave,
         handleItemsReorder,
         handleItemDelete,

@@ -1614,6 +1614,73 @@
     pointer-events: none;
 }
 
+/* ============================================================================
+   骰子小组件（纯扁平 MG · 单层圆角面 · Canvas 2D 真 3D 圆角立方体）
+   - 静止态为纯单层圆角骰面，翻滚态以闵可夫斯基圆角轮廓无缝衔接各面棱边
+   - 配色完全对齐 light / dark / default（毛玻璃）三套小组件色系
+   ============================================================================ */
+
+.surface.dice {
+    --dice-face: var(--white);
+    --dice-pip: var(--gray-900);
+    padding: 0;
+    background: transparent;
+}
+
+:global([data-theme='default']) .surface.dice {
+    --dice-face: var(--white-alpha-85);
+    --dice-pip: var(--gray-900);
+}
+
+:global([data-theme='dark']) .surface.dice {
+    --dice-face: var(--gray-100);
+    --dice-pip: var(--gray-900);
+}
+
+.diceStage {
+    position: relative;
+    display: grid;
+    place-items: center;
+    flex: 1;
+    width: 100%;
+    height: 100%;
+}
+
+.diceCanvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    pointer-events: none;
+    transition: transform 140ms var(--ease-out);
+}
+
+.surface button.diceButton {
+    position: relative;
+    z-index: 2;
+    width: 132px;
+    height: 132px;
+    border-radius: 24px;
+    background: transparent;
+    cursor: pointer;
+}
+
+.surface button.diceButton:active {
+    transform: none;
+}
+
+.surface button.diceButton:focus-visible {
+    outline: 2px solid var(--color-text-primary);
+    outline-offset: 6px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .diceStage:has(button.diceButton:hover:not(:disabled)) .diceCanvas {
+        transform: scale(1.03);
+    }
+}
+
 @media (prefers-reduced-motion: reduce) {
     .surface button { transition: none; }
     .surface .timerActionGroup .timerAction { transition: none !important; }

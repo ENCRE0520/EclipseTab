@@ -3,6 +3,9 @@ import { DEFAULT_THEME_COLORS, Theme, useTheme, Texture, GlassEffect } from '@/f
 import { useSystemTheme } from '@/features/theme/hooks/useSystemTheme';
 import { useLanguage } from '@/shared/context/LanguageContext';
 import { useZenShelf } from '@/features/shelf/context/ZenShelfContext';
+import { useDockData } from '@/features/dock/context/DockContext';
+import { CUSTOM_SEARCH_PRESETS, normalizeSearchEngineUrl, SEARCH_ENGINES, SearchEnginePreset } from '@/features/search/constants/searchEngines';
+import { SearchEngine } from '@/shared/types';
 import { getActiveViewportScale } from '@/features/shelf/utils/viewportScale';
 import { CLOCK_WIDGET_CORNER_RADIUS, CLOCK_WIDGET_SIZE, ClockWidget } from '@/features/shelf/components/ZenShelf/ClockWidget';
 import { ANALOG_CLOCK_WIDGET_CORNER_RADIUS, ANALOG_CLOCK_WIDGET_SIZE, AnalogClockWidget } from '@/features/shelf/components/ZenShelf/AnalogClockWidget';
@@ -15,6 +18,7 @@ import { PosterClockWidget } from '@/features/shelf/components/ZenShelf/widgets/
 import { FocusWidget } from '@/features/shelf/components/ZenShelf/widgets/FocusWidget';
 import { CountdownWidget } from '@/features/shelf/components/ZenShelf/widgets/CountdownWidget';
 import { CoinWidget } from '@/features/shelf/components/ZenShelf/widgets/CoinWidget';
+import { DiceWidget } from '@/features/shelf/components/ZenShelf/widgets/DiceWidget';
 import { GRADIENT_PRESETS, SKY_TIME_MODE_LABELS, getNextSkyTimeMode, getSkyGradientForMode } from '@/features/theme/constants/gradients';
 import { recordThemeTransitionOrigin } from '@/features/theme/utils/distortionWave';
 import { scaleFadeIn, scaleFadeOut } from '@/shared/utils/animations';
@@ -228,6 +232,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
 
     const { language, setLanguage, t } = useLanguage();
     const { addSticker } = useZenShelf();
+    const {
+        searchEngines,
+        addSearchEngine,
+        updateSearchEngine,
+        deleteSearchEngine,
+        resetSearchEngines,
+    } = useDockData();
 
     const systemTheme = useSystemTheme();
     const [isVisible, setIsVisible] = useState(isOpen);
@@ -249,6 +260,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
     const [statusMsg, setStatusMsg] = useState('');
     const [statusSource, setStatusSource] = useState<'test' | 'sync' | null>(null);
     const [isWebDavConfigOpen, setIsWebDavConfigOpen] = useState(false);
+    const [isCustomSearchOpen, setIsCustomSearchOpen] = useState(false);
+    const [isAddingSearchEngine, setIsAddingSearchEngine] = useState(false);
+    const [customEngineName, setCustomEngineName] = useState('');
+    const [customEngineUrl, setCustomEngineUrl] = useState('');
+    const [editingCustomEngineId, setEditingCustomEngineId] = useState<string | null>(null);
+    const [customEngineError, setCustomEngineError] = useState('');
     const [isTesting, setIsTesting] = useState(false);
     const [isUploading, setIsUploading] = useState(false);
     const [isDownloading, setIsDownloading] = useState(false);
@@ -352,6 +369,96 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
         recordThemeTransitionOrigin(event?.currentTarget, event);
         setGlassEffect(selectedEffect);
     }, [glassEffect, setGlassEffect]);
+
+    const resetCustomEngineForm = useCallback(() => {
+        setCustomEngineName('');
+        setCustomEngineUrl('');
+        setEditingCustomEngineId(null);
+        setIsAddingSearchEngine(false);
+        setCustomEngineError('');
+    }, []);
+
+    const handleCustomEngineSubmit = useCallback(() => {
+        const trimmedName = customEngineName.trim();
+        if (!trimmedName) {
+            setCustomEngineError(t.settings.customSearchNameRequired);
+            return;
+        }
+        const normalizedUrl = normalizeSearchEngineUrl(customEngineUrl);
+        if (!normalizedUrl) {
+            setCustomEngineError(t.settings.customSearchUrlInvalid);
+            return;
+        }
+        const isDuplicate = searchEngines.some(
+            (engine) => engine.id !== editingCustomEngineId && engine.url === normalizedUrl
+        );
+        if (isDuplicate) {
+            setCustomEngineError(t.settings.customSearchDuplicateUrl);
+            return;
+        }
+
+        if (editingCustomEngineId) {
+            updateSearchEngine(editingCustomEngineId, { name: trimmedName, url: normalizedUrl });
+        } else {
+            addSearchEngine({ name: trimmedName, url: normalizedUrl });
+        }
+        resetCustomEngineForm();
+    }, [
+        customEngineName,
+        customEngineUrl,
+        searchEngines,
+        editingCustomEngineId,
+        addSearchEngine,
+        updateSearchEngine,
+        resetCustomEngineForm,
+        t.settings.customSearchNameRequired,
+        t.settings.customSearchUrlInvalid,
+        t.settings.customSearchDuplicateUrl,
+    ]);
+
+    const handleEditCustomEngine = useCallback((engine: SearchEngine) => {
+        if (editingCustomEngineId === engine.id) {
+            resetCustomEngineForm();
+            return;
+        }
+        setIsAddingSearchEngine(false);
+        setEditingCustomEngineId(engine.id);
+        setCustomEngineName(engine.name);
+        setCustomEngineUrl(engine.url);
+        setCustomEngineError('');
+    }, [editingCustomEngineId, resetCustomEngineForm]);
+
+    const handleOpenAddEngine = useCallback(() => {
+        setEditingCustomEngineId(null);
+        setCustomEngineName('');
+        setCustomEngineUrl('');
+        setCustomEngineError('');
+        setIsAddingSearchEngine(true);
+    }, []);
+
+    const handleDeleteCustomEngine = useCallback((id: string) => {
+        if (searchEngines.length <= 1) return;
+        deleteSearchEngine(id);
+        if (editingCustomEngineId === id) {
+            resetCustomEngineForm();
+        }
+    }, [searchEngines.length, deleteSearchEngine, editingCustomEngineId, resetCustomEngineForm]);
+
+    const handleAddPresetEngine = useCallback((preset: SearchEnginePreset) => {
+        if (searchEngines.some((engine) => engine.url === preset.url)) return;
+        addSearchEngine({ name: preset.name, url: preset.url });
+        setCustomEngineError('');
+    }, [searchEngines, addSearchEngine]);
+
+    const handleResetSearchEngines = useCallback(() => {
+        resetSearchEngines();
+        resetCustomEngineForm();
+    }, [resetSearchEngines, resetCustomEngineForm]);
+
+    const hasModifiedBuiltIns = SEARCH_ENGINES.some((builtIn) => {
+        const current = searchEngines.find((engine) => engine.id === builtIn.id);
+        return !current || current.name !== builtIn.name || current.url !== builtIn.url;
+    });
 
     const saveToStorage = useCallback((key: string, value: string) => {
         localStorage.setItem(key, value);
@@ -463,7 +570,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
         };
     }, []);
 
-    const handleAddProductivityWidget = (widgetType: 'dateClock' | 'flipClock' | 'shakeClock' | 'posterClock' | 'calendar' | 'focus' | 'countdown' | 'coin') => {
+    const handleAddProductivityWidget = (widgetType: 'dateClock' | 'flipClock' | 'shakeClock' | 'posterClock' | 'calendar' | 'focus' | 'countdown' | 'coin' | 'dice') => {
         const { x, y } = getCenteredWidgetPosition(WIDGET_SIZE);
         addSticker({ type: 'widget', widgetType, content: widgetType, x, y, scale: 1 });
         handleClose();
@@ -908,6 +1015,261 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                                                     <PermissionToggle />
                                                 </div>
                                             </div>
+                                            <div className={styles.dataCard}>
+                                                <div className={styles.dataAccountRow}>
+                                                    <div className={styles.dataAccountIcon} aria-hidden="true">
+                                                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                                            <circle cx="11" cy="11" r="7" stroke="currentColor" strokeWidth="2" />
+                                                            <path d="M20 20L16.2 16.2" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                                                        </svg>
+                                                    </div>
+                                                    <div className={styles.dataAccountInfo}>
+                                                        <div className={styles.dataAccountTitleRow}>
+                                                            <span className={styles.dataAccountTitle}>
+                                                                {t.settings.customSearchEngines}
+                                                            </span>
+                                                        </div>
+                                                        <span className={styles.dataAccountMeta}>
+                                                            {t.settings.customSearchEnginesCountMeta.replace('{count}', String(searchEngines.length))}
+                                                        </span>
+                                                    </div>
+                                                    <button
+                                                        type="button"
+                                                        className={`${styles.dataConfigToggle} ${isCustomSearchOpen ? styles.dataConfigToggleOpen : ''}`}
+                                                        onClick={() => setIsCustomSearchOpen((prev) => !prev)}
+                                                        aria-expanded={isCustomSearchOpen}
+                                                    >
+                                                        <span>{isCustomSearchOpen ? t.sync.collapse : t.settings.customSearchManage}</span>
+                                                        <svg className={styles.dataConfigChevron} width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                                                            <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                                                        </svg>
+                                                    </button>
+                                                </div>
+
+                                                <div className={`${styles.dataDrawer} ${isCustomSearchOpen ? styles.dataDrawerOpen : ''}`}>
+                                                    <div className={styles.dataDrawerInner}>
+                                                        {hasModifiedBuiltIns && (
+                                                            <div className={styles.searchEngineListHeader}>
+                                                                <button
+                                                                    type="button"
+                                                                    className={styles.searchEngineResetBtn}
+                                                                    onClick={handleResetSearchEngines}
+                                                                >
+                                                                    {t.settings.customSearchResetDefaults}
+                                                                </button>
+                                                            </div>
+                                                        )}
+
+                                                        <div className={styles.searchEngineList}>
+                                                            {searchEngines.map((engine) => {
+                                                                const isEditing = editingCustomEngineId === engine.id;
+                                                                const isOnlyEngine = searchEngines.length <= 1;
+                                                                return (
+                                                                    <div key={engine.id} className={styles.searchEngineItemBlock}>
+                                                                        <div className={styles.searchEngineItem}>
+                                                                            <div className={styles.searchEngineItemInfo}>
+                                                                                <span className={styles.searchEngineItemName}>{engine.name}</span>
+                                                                                <span className={styles.searchEngineItemUrl} title={engine.url}>{engine.url}</span>
+                                                                            </div>
+                                                                            <div className={styles.searchEngineItemActions}>
+                                                                                <button
+                                                                                    type="button"
+                                                                                    className={`${styles.searchEngineIconBtn} ${isEditing ? styles.searchEngineIconBtnActive : ''}`}
+                                                                                    onClick={() => handleEditCustomEngine(engine)}
+                                                                                    title={t.modal.edit}
+                                                                                    aria-expanded={isEditing}
+                                                                                    aria-label={`${t.modal.edit} ${engine.name}`}
+                                                                                >
+                                                                                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                                                                                        <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                                                                                    </svg>
+                                                                                </button>
+                                                                                <button
+                                                                                    type="button"
+                                                                                    className={`${styles.searchEngineIconBtn} ${styles.searchEngineIconBtnDanger}`}
+                                                                                    onClick={() => handleDeleteCustomEngine(engine.id)}
+                                                                                    disabled={isOnlyEngine}
+                                                                                    title={isOnlyEngine ? t.settings.customSearchMinOneTip : t.contextMenu.delete}
+                                                                                    aria-label={`${t.contextMenu.delete} ${engine.name}`}
+                                                                                >
+                                                                                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                                                                                        <path d="M18 6L6 18M6 6l12 12" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                                                                                    </svg>
+                                                                                </button>
+                                                                            </div>
+                                                                        </div>
+                                                                        {isEditing && (
+                                                                            <div className={`${styles.dataDrawerBox} ${styles.searchEngineInlineEditor}`}>
+                                                                                <div className={styles.dataInputList}>
+                                                                                    <label className={styles.dataInputRow}>
+                                                                                        <span className={styles.dataInputLabel}>{t.settings.customSearchNameLabel}</span>
+                                                                                        <input
+                                                                                            type="text"
+                                                                                            className={styles.dataInputField}
+                                                                                            value={customEngineName}
+                                                                                            onChange={(e) => {
+                                                                                                setCustomEngineName(e.target.value);
+                                                                                                if (customEngineError) setCustomEngineError('');
+                                                                                            }}
+                                                                                            onKeyDown={(e) => {
+                                                                                                if (e.key === 'Enter') {
+                                                                                                    e.preventDefault();
+                                                                                                    handleCustomEngineSubmit();
+                                                                                                }
+                                                                                            }}
+                                                                                            placeholder={t.settings.customSearchNamePlaceholder}
+                                                                                        />
+                                                                                    </label>
+                                                                                    <label className={styles.dataInputRow}>
+                                                                                        <span className={styles.dataInputLabel}>{t.settings.customSearchUrlLabel}</span>
+                                                                                        <input
+                                                                                            type="text"
+                                                                                            className={styles.dataInputField}
+                                                                                            value={customEngineUrl}
+                                                                                            onChange={(e) => {
+                                                                                                setCustomEngineUrl(e.target.value);
+                                                                                                if (customEngineError) setCustomEngineError('');
+                                                                                            }}
+                                                                                            onKeyDown={(e) => {
+                                                                                                if (e.key === 'Enter') {
+                                                                                                    e.preventDefault();
+                                                                                                    handleCustomEngineSubmit();
+                                                                                                }
+                                                                                            }}
+                                                                                            placeholder={t.settings.customSearchUrlPlaceholder}
+                                                                                        />
+                                                                                    </label>
+                                                                                </div>
+                                                                                <p className={styles.searchEngineHint}>{t.settings.customSearchUrlHint}</p>
+                                                                                {customEngineError && (
+                                                                                    <div className={`${styles.dataFeedbackBanner} ${styles.dataFeedbackFailed}`} role="alert">
+                                                                                        <span className={styles.dataFeedbackDot} aria-hidden="true" />
+                                                                                        <span className={styles.dataFeedbackText}>{customEngineError}</span>
+                                                                                    </div>
+                                                                                )}
+                                                                                <div className={styles.searchEngineFormActions}>
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        className={`${styles.dataBtn} ${styles.dataBtnFull}`}
+                                                                                        onClick={resetCustomEngineForm}
+                                                                                    >
+                                                                                        {t.modal.cancel}
+                                                                                    </button>
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        className={`${styles.dataBtn} ${styles.dataBtnFull} ${styles.dataBtnPrimary}`}
+                                                                                        onClick={handleCustomEngineSubmit}
+                                                                                    >
+                                                                                        {t.modal.save}
+                                                                                    </button>
+                                                                                </div>
+                                                                            </div>
+                                                                        )}
+                                                                    </div>
+                                                                );
+                                                            })}
+                                                        </div>
+
+                                                        {!isAddingSearchEngine ? (
+                                                            <button
+                                                                type="button"
+                                                                className={styles.searchEngineAddTrigger}
+                                                                onClick={handleOpenAddEngine}
+                                                            >
+                                                                <span>+</span>
+                                                                <span>{t.settings.customSearchAddTitle}</span>
+                                                            </button>
+                                                        ) : (
+                                                            <div className={`${styles.dataDrawerBox} ${styles.searchEngineAddPanel}`}>
+                                                                <div className={styles.dataInputList}>
+                                                                    <label className={styles.dataInputRow}>
+                                                                        <span className={styles.dataInputLabel}>{t.settings.customSearchNameLabel}</span>
+                                                                        <input
+                                                                            type="text"
+                                                                            className={styles.dataInputField}
+                                                                            value={customEngineName}
+                                                                            onChange={(e) => {
+                                                                                setCustomEngineName(e.target.value);
+                                                                                if (customEngineError) setCustomEngineError('');
+                                                                            }}
+                                                                            onKeyDown={(e) => {
+                                                                                if (e.key === 'Enter') {
+                                                                                    e.preventDefault();
+                                                                                    handleCustomEngineSubmit();
+                                                                                }
+                                                                            }}
+                                                                            placeholder={t.settings.customSearchNamePlaceholder}
+                                                                        />
+                                                                    </label>
+                                                                    <label className={styles.dataInputRow}>
+                                                                        <span className={styles.dataInputLabel}>{t.settings.customSearchUrlLabel}</span>
+                                                                        <input
+                                                                            type="text"
+                                                                            className={styles.dataInputField}
+                                                                            value={customEngineUrl}
+                                                                            onChange={(e) => {
+                                                                                setCustomEngineUrl(e.target.value);
+                                                                                if (customEngineError) setCustomEngineError('');
+                                                                            }}
+                                                                            onKeyDown={(e) => {
+                                                                                if (e.key === 'Enter') {
+                                                                                    e.preventDefault();
+                                                                                    handleCustomEngineSubmit();
+                                                                                }
+                                                                            }}
+                                                                            placeholder={t.settings.customSearchUrlPlaceholder}
+                                                                        />
+                                                                    </label>
+                                                                </div>
+                                                                <p className={styles.searchEngineHint}>{t.settings.customSearchUrlHint}</p>
+                                                                {customEngineError && (
+                                                                    <div className={`${styles.dataFeedbackBanner} ${styles.dataFeedbackFailed}`} role="alert">
+                                                                        <span className={styles.dataFeedbackDot} aria-hidden="true" />
+                                                                        <span className={styles.dataFeedbackText}>{customEngineError}</span>
+                                                                    </div>
+                                                                )}
+                                                                <div className={styles.searchEngineFormActions}>
+                                                                    <button
+                                                                        type="button"
+                                                                        className={`${styles.dataBtn} ${styles.dataBtnFull}`}
+                                                                        onClick={resetCustomEngineForm}
+                                                                    >
+                                                                        {t.modal.cancel}
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
+                                                                        className={`${styles.dataBtn} ${styles.dataBtnFull} ${styles.dataBtnPrimary}`}
+                                                                        onClick={handleCustomEngineSubmit}
+                                                                    >
+                                                                        {t.modal.add}
+                                                                    </button>
+                                                                </div>
+                                                                <div className={styles.searchPresetSection}>
+                                                                    <span className={styles.searchPresetLabel}>{t.settings.customSearchPresetsTitle}</span>
+                                                                    <div className={styles.searchPresetList}>
+                                                                        {CUSTOM_SEARCH_PRESETS.map((preset) => {
+                                                                            const isAdded = searchEngines.some((engine) => engine.url === preset.url);
+                                                                            return (
+                                                                                <button
+                                                                                    key={preset.id}
+                                                                                    type="button"
+                                                                                    className={`${styles.searchPresetChip} ${isAdded ? styles.searchPresetChipAdded : ''}`}
+                                                                                    onClick={() => handleAddPresetEngine(preset)}
+                                                                                    disabled={isAdded}
+                                                                                    title={preset.url}
+                                                                                >
+                                                                                    <span>{isAdded ? '✓' : '+'}</span>
+                                                                                    <span>{preset.name}</span>
+                                                                                </button>
+                                                                            );
+                                                                        })}
+                                                                    </div>
+                                                                </div>
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                            </div>
                                         </div>
                                     </>
                                 )}
@@ -1167,6 +1529,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                                             <WidgetPreview size={WIDGET_SIZE} addLabel={t.settings.addCoinWidget}
                                                 onAdd={() => handleAddProductivityWidget('coin')}>
                                                 {scale => <CoinWidget preview scale={scale} />}
+                                            </WidgetPreview>
+                                            <WidgetPreview size={WIDGET_SIZE} addLabel={t.settings.addDiceWidget}
+                                                onAdd={() => handleAddProductivityWidget('dice')}>
+                                                {scale => <DiceWidget preview scale={scale} />}
                                             </WidgetPreview>
                                         </div>
                                     </>

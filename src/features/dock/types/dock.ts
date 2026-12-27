@@ -16,6 +16,7 @@ export interface SearchEngine {
     id: string;
     name: string;
     url: string;
+    isCustom?: boolean;
 }
 
 export interface AppState {

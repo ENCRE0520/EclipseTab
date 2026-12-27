@@ -1,6 +1,7 @@
 import packageInfo from '../../../package.json';
 import { FAVICON_PREFIX, getDomainFromRef } from '@/features/dock/utils/iconCache';
 import { DockItem, Sticker } from '@/shared/types';
+import { SEARCH_ENGINES } from '@/features/search/constants/searchEngines';
 import { db, FaviconItem, StickerImageItem, WallpaperItem } from './db';
 import { storage } from './storage';
 
@@ -54,6 +55,8 @@ export type SnapshotData = {
   spaces: ReturnType<typeof storage.getSpaces>;
   config: ReturnType<typeof storage.getConfig>;
   searchEngine: ReturnType<typeof storage.getSearchEngine>;
+  searchEngines?: ReturnType<typeof storage.getSearchEngines>;
+  customSearchEngines?: ReturnType<typeof storage.getCustomSearchEngines>;
   wallpaperId: string | null;
   language: string | null;
   stickers: Sticker[];
@@ -225,6 +228,8 @@ export async function createSnapshot(options: SnapshotOptions = {}): Promise<Sna
       spaces,
       config: storage.getConfig(),
       searchEngine: storage.getSearchEngine(),
+      searchEngines: storage.getSearchEngines(),
+      customSearchEngines: storage.getCustomSearchEngines(),
       wallpaperId: storage.getWallpaperId(),
       language: localStorage.getItem('app_language'),
       stickers,
@@ -308,6 +313,15 @@ export async function applySnapshot(snapshot: SnapshotPackage, clearAssets = tru
 
   if (snapshot.data.searchEngine) storage.saveSearchEngine(snapshot.data.searchEngine);
   else localStorage.removeItem('EclipseTab_searchEngine');
+
+  if (Array.isArray(snapshot.data.searchEngines) && snapshot.data.searchEngines.length > 0) {
+    storage.saveSearchEngines(snapshot.data.searchEngines);
+  } else if (Array.isArray(snapshot.data.customSearchEngines) && snapshot.data.customSearchEngines.length > 0) {
+    storage.saveSearchEngines([...SEARCH_ENGINES, ...snapshot.data.customSearchEngines]);
+  } else {
+    localStorage.removeItem('EclipseTab_searchEngines');
+  }
+  storage.saveCustomSearchEngines(Array.isArray(snapshot.data.customSearchEngines) ? snapshot.data.customSearchEngines : []);
 
   if (snapshot.data.language === 'en' || snapshot.data.language === 'zh') {
     localStorage.setItem('app_language', snapshot.data.language);

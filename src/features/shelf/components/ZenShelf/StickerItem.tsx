@@ -840,7 +840,7 @@ const StickerItemComponent: React.FC<StickerItemProps> = ({
                             </div>
                         )}
                     </div>
-                ) : sticker.type === 'widget' && ['dateClock', 'flipClock', 'shakeClock', 'posterClock', 'calendar', 'focus', 'countdown', 'coin'].includes(sticker.widgetType || '') ? (
+                ) : sticker.type === 'widget' && ['dateClock', 'flipClock', 'shakeClock', 'posterClock', 'calendar', 'focus', 'countdown', 'coin', 'dice'].includes(sticker.widgetType || '') ? (
                     <div className={[styles.widgetContainer, styles.productivityWidgetContainer, isDragging && styles.dragging, isCreativeMode && styles.creativeHover].filter(Boolean).join(' ')}>
                         <ProductivityWidget sticker={sticker} scale={renderedScale} shakeClockRef={shakeClockRef} />
                         <ResizeHandle onMouseDown={handleResizeStart} />
@@ -928,6 +928,7 @@ const arePropsEqual = (prev: StickerItemProps, next: StickerItemProps) => {
         prev.sticker.focus === next.sticker.focus &&
         prev.sticker.countdown === next.sticker.countdown &&
         prev.sticker.coin === next.sticker.coin &&
+        prev.sticker.dice === next.sticker.dice &&
         prev.sticker.isPinned === next.sticker.isPinned &&
         prev.sticker.hasCheckbox === next.sticker.hasCheckbox &&
         prev.sticker.isChecked === next.sticker.isChecked &&

@@ -38,6 +38,8 @@ export function computeLocalFingerprint(): string {
         'EclipseTab_spaces',
         'EclipseTab_dockItems',
         'EclipseTab_searchEngine',
+        'EclipseTab_searchEngines',
+        'EclipseTab_customSearchEngines',
         'EclipseTab_stickers',
         'EclipseTab_deletedStickers',
         'EclipseTab_wallpaperId',

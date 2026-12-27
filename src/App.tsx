@@ -1,6 +1,5 @@
 import { useState, useMemo, useCallback, lazy, Suspense, useEffect, useRef } from 'react';
 import { DockItem } from './shared/types';
-import { SEARCH_ENGINES } from './features/search/constants/searchEngines';
 import { useDockData, useDockUI, useDockDrag } from './features/dock/context/DockContext';
 import { useThemeData } from './features/theme/context/ThemeContext';
 import { openSafeUrl } from './shared/utils/url';
@@ -31,6 +30,7 @@ function App() {
   const {
     dockItems,
     selectedSearchEngine,
+    searchEngines,
     setSelectedSearchEngine,
     handleItemSave,
     handleFolderItemsReorder,
@@ -343,7 +343,7 @@ function App() {
           <SearchEngineModal
             isOpen={isSearchEngineModalOpen}
             selectedEngine={selectedSearchEngine}
-            engines={SEARCH_ENGINES}
+            engines={searchEngines}
             onClose={() => setIsSearchEngineModalOpen(false)}
             onSelect={setSelectedSearchEngine}
             anchorRect={searchEngineAnchor}

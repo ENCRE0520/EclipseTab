@@ -109,7 +109,7 @@ export function useWidgetDay(preview = false) {
  */
 export function WidgetFrame({ children, scale = 1, preview = false, label, tone }: {
     children: React.ReactNode; scale?: number; preview?: boolean;
-    label: string; tone: 'calendar' | 'dateClock' | 'flipClock' | 'shakeClock' | 'posterClock' | 'focus' | 'countdown' | 'coin';
+    label: string; tone: 'calendar' | 'dateClock' | 'flipClock' | 'shakeClock' | 'posterClock' | 'focus' | 'countdown' | 'coin' | 'dice';
 }) {
     const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1;
     const outer = Math.round(WIDGET_SIZE * safeScale);

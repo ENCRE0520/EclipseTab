@@ -3,7 +3,7 @@ import { DockItem as DockItemType } from '@/shared/types';
 import { DockItem } from './DockItem';
 import { AddIcon } from './AddIcon';
 import { DockNavigator } from './DockNavigator';
-import { SpaceSwitcher } from './SpaceSwitcher';
+import { SpaceSwitcher, SpaceSwitcherAnchor } from './SpaceSwitcher';
 import { DockContextMenu } from './DockContextMenu';
 import { SpaceManageMenu } from '@/features/spaces/components/Modal/SpaceManageMenu';
 import { DragPreview } from '@/features/dock/components/DragPreview';
@@ -180,10 +180,23 @@ const DockComponent: React.FC<DockProps> = ({
 
     // SpaceSwitcher 快速切换器状态
     const [showSpaceSwitcher, setShowSpaceSwitcher] = useState(false);
+    const [switcherAnchor, setSwitcherAnchor] = useState<SpaceSwitcherAnchor | null>(null);
     const navigatorRef = useRef<HTMLDivElement>(null);
 
     const handleNavigatorLongPress = useCallback(() => {
         if (spaces.length <= 1) return;
+        const navRect = navigatorRef.current?.getBoundingClientRect() ?? null;
+        const dockRect = innerRef.current?.getBoundingClientRect() ?? null;
+        if (navRect && dockRect) {
+            setSwitcherAnchor({
+                rect: navRect,
+                rightInset: dockRect.right - navRect.right,
+                topInset: navRect.top - dockRect.top,
+                dockHeight: dockRect.height,
+            });
+        } else {
+            setSwitcherAnchor(null);
+        }
         setShowSpaceSwitcher(true);
     }, [spaces.length]);
 
@@ -195,6 +208,7 @@ const DockComponent: React.FC<DockProps> = ({
 
     const handleSpaceSwitcherClose = useCallback(() => {
         setShowSpaceSwitcher(false);
+        setSwitcherAnchor(null);
     }, []);
 
     const handleSpaceContextMenu = useCallback((e: React.MouseEvent) => {
@@ -512,7 +526,8 @@ const DockComponent: React.FC<DockProps> = ({
                     spaces={spaces}
                     onSelect={handleSpaceSwitcherSelect}
                     onClose={handleSpaceSwitcherClose}
-                    anchorRect={navigatorRef.current?.getBoundingClientRect() ?? null}
+                    anchor={switcherAnchor}
+                    anchorContainerRef={innerRef}
                 />
             )}
             <DragPreview

@@ -3,6 +3,8 @@ import { DockItem, SearchEngine, SpacesState, createDefaultSpacesState, Sticker 
 const STORAGE_KEYS = {
   DOCK_ITEMS: 'EclipseTab_dockItems',
   SEARCH_ENGINE: 'EclipseTab_searchEngine',
+  SEARCH_ENGINES: 'EclipseTab_searchEngines',
+  CUSTOM_SEARCH_ENGINES: 'EclipseTab_customSearchEngines',
   // 搜索框 Tab 切换引擎提示是否已关闭
   SEARCH_TAB_HINT_DISMISSED: 'EclipseTab_searchTabHintDismissed',
   // Config (Unified settings)
@@ -286,6 +288,91 @@ export const storage = {
       localStorage.setItem(STORAGE_KEYS.SEARCH_ENGINE, JSON.stringify(engine));
     } catch (error) {
       console.error('Failed to save search engine:', error);
+    }
+  },
+
+  getSearchEngines(): SearchEngine[] | null {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.SEARCH_ENGINES);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return null;
+      const valid = parsed
+        .filter((item): item is SearchEngine => Boolean(
+          item &&
+          typeof item === 'object' &&
+          typeof item.id === 'string' &&
+          typeof item.name === 'string' &&
+          typeof item.url === 'string' &&
+          item.id.trim() &&
+          item.name.trim() &&
+          item.url.trim()
+        ))
+        .map(item => ({
+          id: item.id,
+          name: item.name,
+          url: item.url,
+          ...(item.isCustom ? { isCustom: true } : {}),
+        }));
+      return valid.length > 0 ? valid : null;
+    } catch {
+      return null;
+    }
+  },
+
+  saveSearchEngines(engines: SearchEngine[]): void {
+    try {
+      const normalized = engines.map(engine => ({
+        id: engine.id,
+        name: engine.name,
+        url: engine.url,
+        ...(engine.isCustom ? { isCustom: true } : {}),
+      }));
+      localStorage.setItem(STORAGE_KEYS.SEARCH_ENGINES, JSON.stringify(normalized));
+    } catch (error) {
+      console.error('Failed to save search engines:', error);
+    }
+  },
+
+  getCustomSearchEngines(): SearchEngine[] {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.CUSTOM_SEARCH_ENGINES);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      return parsed
+        .filter((item): item is SearchEngine => Boolean(
+          item &&
+          typeof item === 'object' &&
+          typeof item.id === 'string' &&
+          typeof item.name === 'string' &&
+          typeof item.url === 'string' &&
+          item.id.trim() &&
+          item.name.trim() &&
+          item.url.trim()
+        ))
+        .map(item => ({
+          id: item.id,
+          name: item.name,
+          url: item.url,
+          isCustom: true,
+        }));
+    } catch {
+      return [];
+    }
+  },
+
+  saveCustomSearchEngines(engines: SearchEngine[]): void {
+    try {
+      const normalized = engines.map(engine => ({
+        id: engine.id,
+        name: engine.name,
+        url: engine.url,
+        isCustom: true,
+      }));
+      localStorage.setItem(STORAGE_KEYS.CUSTOM_SEARCH_ENGINES, JSON.stringify(normalized));
+    } catch (error) {
+      console.error('Failed to save custom search engines:', error);
     }
   },
 

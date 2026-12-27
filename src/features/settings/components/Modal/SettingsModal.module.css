@@ -106,25 +106,16 @@
     transition: transform var(--transition-instant);
 }
 
-/* 默认主题激活状态 - 与色块/纹理/壁纸统一的双层选中环 */
+/* 默认主题激活状态 - 与色块/纹理/壁纸统一的单层选中环 */
 .defaultThemeActive,
 .defaultThemeActive:hover {
     transform: none;
-    box-shadow:
-        0 0 0 2px var(--settings-control-accent, var(--blue-500)),
-        inset 0 0 0 2px rgba(255, 255, 255, 0.9);
-}
-
-[data-theme='default'] .defaultThemeActive,
-[data-theme='default'] .defaultThemeActive:hover {
     box-shadow: 0 0 0 2px var(--settings-control-accent, var(--blue-500));
 }
 
 [data-theme='dark'] .defaultThemeActive,
 [data-theme='dark'] .defaultThemeActive:hover {
-    box-shadow:
-        0 0 0 2px var(--blue-400),
-        inset 0 0 0 2px rgba(28, 28, 30, 0.85);
+    box-shadow: 0 0 0 2px var(--blue-400);
 }
 
 /* 主题组容器 (Light/Dark/Auto) */
@@ -435,25 +426,16 @@
     transition: transform var(--transition-instant), filter var(--transition-instant);
 }
 
-/* 颜色选项激活状态 - 双层选中环，不挤压色块尺寸 */
+/* 颜色选项激活状态 - 单层选中环，不挤压色块尺寸 */
 .colorOptionActive,
 .colorOptionActive:hover {
     transform: none;
-    box-shadow:
-        0 0 0 2px var(--settings-control-accent, var(--blue-500)),
-        inset 0 0 0 2px rgba(255, 255, 255, 0.9);
-}
-
-[data-theme='default'] .colorOptionActive,
-[data-theme='default'] .colorOptionActive:hover {
     box-shadow: 0 0 0 2px var(--settings-control-accent, var(--blue-500));
 }
 
 [data-theme='dark'] .colorOptionActive,
 [data-theme='dark'] .colorOptionActive:hover {
-    box-shadow:
-        0 0 0 2px var(--blue-400),
-        inset 0 0 0 2px rgba(28, 28, 30, 0.85);
+    box-shadow: 0 0 0 2px var(--blue-400);
 }
 
 .skyModeOption {
@@ -1735,6 +1717,319 @@
     .dataBtn {
         border-radius: var(--radius-small);
     }
+}
+
+/* ===== 自定义搜索引擎管理样式 ===== */
+.searchEngineListHeader {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    padding: 8px 0 4px;
+    border-top: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+[data-theme='dark'] .searchEngineListHeader {
+    border-top-color: rgba(255, 255, 255, 0.07);
+}
+
+[data-theme='default'] .searchEngineListHeader {
+    border-top-color: rgba(28, 28, 30, 0.08);
+}
+
+.searchEngineResetBtn {
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--color-text-secondary);
+    font-family: var(--font-family);
+    font-size: var(--font-size-label);
+    font-weight: var(--font-weight-medium);
+    cursor: pointer;
+    transition: color var(--transition-fast);
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .searchEngineResetBtn:hover {
+        color: var(--color-text-primary);
+    }
+}
+
+.searchEngineList {
+    display: flex;
+    flex-direction: column;
+    border-top: 1px solid rgba(0, 0, 0, 0.06);
+    margin-bottom: 10px;
+}
+
+[data-theme='dark'] .searchEngineList {
+    border-top-color: rgba(255, 255, 255, 0.07);
+}
+
+[data-theme='default'] .searchEngineList {
+    border-top-color: rgba(28, 28, 30, 0.08);
+}
+
+.searchEngineListHeader + .searchEngineList {
+    border-top: none;
+}
+
+.searchEngineItemBlock {
+    display: flex;
+    flex-direction: column;
+}
+
+.searchEngineItemBlock + .searchEngineItemBlock {
+    border-top: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+[data-theme='dark'] .searchEngineItemBlock + .searchEngineItemBlock {
+    border-top-color: rgba(255, 255, 255, 0.07);
+}
+
+[data-theme='default'] .searchEngineItemBlock + .searchEngineItemBlock {
+    border-top-color: rgba(28, 28, 30, 0.08);
+}
+
+.searchEngineItem {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 0;
+    box-sizing: border-box;
+}
+
+.searchEngineItemInfo {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.searchEngineItemName {
+    font-family: var(--font-family);
+    font-size: var(--font-size-small);
+    font-weight: var(--font-weight-medium);
+    color: var(--color-text-primary);
+    line-height: 1.25;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.searchEngineItemUrl {
+    font-family: var(--font-family);
+    font-size: 11px;
+    color: var(--color-text-tertiary);
+    line-height: 1.25;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.searchEngineItemActions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+}
+
+.searchEngineIconBtn {
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: none;
+    border-radius: 6px;
+    background: var(--color-bg-primary);
+    color: var(--color-text-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition:
+        background-color var(--transition-fast),
+        color var(--transition-fast),
+        transform var(--transition-fast),
+        opacity var(--transition-fast);
+}
+
+.searchEngineIconBtnActive {
+    background: var(--color-text-primary);
+    color: var(--color-bg-primary);
+}
+
+.searchEngineIconBtn:disabled {
+    opacity: 0.32;
+    cursor: not-allowed;
+}
+
+[data-theme='default'] .searchEngineIconBtn:not(.searchEngineIconBtnActive) {
+    background: rgba(28, 28, 30, 0.07);
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .searchEngineIconBtn:hover:not(:disabled):not(.searchEngineIconBtnActive) {
+        background: var(--color-bg-tertiary);
+        color: var(--color-text-primary);
+    }
+
+    [data-theme='default'] .searchEngineIconBtn:hover:not(:disabled):not(.searchEngineIconBtnActive) {
+        background: rgba(28, 28, 30, 0.12);
+    }
+
+    .searchEngineIconBtnDanger:hover:not(:disabled) {
+        background: rgba(239, 68, 68, 0.14);
+        color: var(--color-error);
+    }
+}
+
+.searchEngineIconBtn:active:not(:disabled) {
+    transform: scale(0.94);
+    transition: transform var(--transition-instant);
+}
+
+.searchEngineInlineEditor {
+    margin-top: 2px;
+    margin-bottom: 10px;
+}
+
+.searchEngineAddTrigger {
+    width: 100%;
+    height: 34px;
+    margin-bottom: 12px;
+    padding: 0 12px;
+    border: 1px dashed rgba(0, 0, 0, 0.14);
+    border-radius: var(--radius-medium);
+    background: transparent;
+    color: var(--color-text-secondary);
+    font-family: var(--font-family);
+    font-size: var(--font-size-small);
+    font-weight: var(--font-weight-medium);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    cursor: pointer;
+    transition:
+        background-color var(--transition-fast),
+        border-color var(--transition-fast),
+        color var(--transition-fast),
+        transform var(--transition-fast);
+}
+
+[data-theme='dark'] .searchEngineAddTrigger {
+    border-color: rgba(255, 255, 255, 0.14);
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .searchEngineAddTrigger:hover {
+        background: var(--color-bg-primary);
+        border-color: rgba(0, 0, 0, 0.22);
+        color: var(--color-text-primary);
+    }
+
+    [data-theme='dark'] .searchEngineAddTrigger:hover {
+        border-color: rgba(255, 255, 255, 0.24);
+    }
+
+    [data-theme='default'] .searchEngineAddTrigger:hover {
+        background: rgba(28, 28, 30, 0.06);
+    }
+}
+
+.searchEngineAddTrigger:active {
+    transform: scale(0.99);
+    transition: transform var(--transition-instant);
+}
+
+.searchEngineAddPanel {
+    margin-bottom: 12px;
+}
+
+.searchEngineHint {
+    margin: 0;
+    font-family: var(--font-family);
+    font-size: 11px;
+    color: var(--color-text-tertiary);
+    line-height: 1.4;
+}
+
+.searchEngineFormActions {
+    display: flex;
+    gap: var(--spacing-gap-small);
+    padding-top: 2px;
+}
+
+.searchEngineFormActions .dataBtn {
+    height: 30px;
+}
+
+.searchPresetSection {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 4px 0 0;
+}
+
+.searchPresetLabel {
+    font-family: var(--font-family);
+    font-size: var(--font-size-label);
+    font-weight: var(--font-weight-medium);
+    color: var(--color-text-tertiary);
+    line-height: 1.25;
+}
+
+.searchPresetList {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.searchPresetChip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 26px;
+    padding: 0 9px;
+    border: none;
+    border-radius: 999px;
+    background: var(--color-bg-primary);
+    color: var(--color-text-secondary);
+    font-family: var(--font-family);
+    font-size: var(--font-size-label);
+    font-weight: var(--font-weight-medium);
+    cursor: pointer;
+    transition:
+        background-color var(--transition-fast),
+        color var(--transition-fast),
+        transform var(--transition-fast),
+        opacity var(--transition-fast);
+}
+
+[data-theme='default'] .searchPresetChip {
+    background: rgba(28, 28, 30, 0.07);
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .searchPresetChip:hover:not(:disabled) {
+        background: var(--color-bg-tertiary);
+        color: var(--color-text-primary);
+    }
+
+    [data-theme='default'] .searchPresetChip:hover:not(:disabled) {
+        background: rgba(28, 28, 30, 0.12);
+    }
+}
+
+.searchPresetChip:active:not(:disabled) {
+    transform: scale(0.96);
+    transition: transform var(--transition-instant);
+}
+
+.searchPresetChipAdded {
+    opacity: 0.55;
+    cursor: default;
 }
 
 @media (max-width: 560px) {

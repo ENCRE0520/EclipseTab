@@ -2,7 +2,7 @@ import React, { useState, useLayoutEffect, useCallback, useMemo } from 'react';
 import { useThemeData } from '@/features/theme/context/ThemeContext';
 import { useDockData, useDockUI, useDockDrag } from '@/features/dock/context/DockContext';
 import { Searcher } from '@/features/search/components/Searcher/Searcher';
-import { SEARCH_ENGINES } from '@/features/search/constants/searchEngines';
+import { buildSearchUrl } from '@/features/search/constants/searchEngines';
 import { Dock } from './Dock/Dock';
 import { DockItem } from '@/shared/types';
 import { openSafeUrl } from '@/shared/utils/url';
@@ -26,6 +26,7 @@ export const DockLayoutContainer: React.FC<DockLayoutContainerProps> = React.mem
     const {
         dockItems,
         selectedSearchEngine,
+        searchEngines,
         setSelectedSearchEngine,
         handleItemDelete,
         handleItemsReorder,
@@ -127,17 +128,18 @@ export const DockLayoutContainer: React.FC<DockLayoutContainerProps> = React.mem
             return;
         }
 
-        const searchUrl = `${selectedSearchEngine.url}${encodeURIComponent(query)}`;
+        const searchUrl = buildSearchUrl(selectedSearchEngine.url, query);
         openSafeUrl(searchUrl, openInNewTab);
     }, [selectedSearchEngine, openInNewTab]);
 
     const handleCycleSearchEngine = useCallback((direction: 1 | -1) => {
-        const currentIndex = SEARCH_ENGINES.findIndex(engine => engine.id === selectedSearchEngine.id);
+        if (searchEngines.length === 0) return;
+        const currentIndex = searchEngines.findIndex(engine => engine.id === selectedSearchEngine.id);
         const nextIndex = currentIndex === -1
             ? 0
-            : (currentIndex + direction + SEARCH_ENGINES.length) % SEARCH_ENGINES.length;
-        setSelectedSearchEngine(SEARCH_ENGINES[nextIndex]);
-    }, [selectedSearchEngine, setSelectedSearchEngine]);
+            : (currentIndex + direction + searchEngines.length) % searchEngines.length;
+        setSelectedSearchEngine(searchEngines[nextIndex]);
+    }, [searchEngines, selectedSearchEngine, setSelectedSearchEngine]);
 
     return (
         <div

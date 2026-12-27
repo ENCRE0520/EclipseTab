@@ -43,11 +43,19 @@ function switcherFadeOut(el: HTMLElement, duration: number, onComplete?: () => v
     });
 }
 
+export interface SpaceSwitcherAnchor {
+    rect: DOMRect;
+    rightInset: number;
+    topInset: number;
+    dockHeight: number;
+}
+
 interface SpaceSwitcherProps {
     spaces: Space[];
     onSelect: (spaceId: string) => void;
     onClose: () => void;
-    anchorRect: DOMRect | null;
+    anchor: SpaceSwitcherAnchor | null;
+    anchorContainerRef: React.RefObject<HTMLElement | null>;
 }
 
 /** 单个块的动画时长 (ms) */
@@ -70,7 +78,8 @@ export function SpaceSwitcher({
     spaces,
     onSelect,
     onClose,
-    anchorRect,
+    anchor,
+    anchorContainerRef,
 }: SpaceSwitcherProps) {
     const containerRef = useRef<HTMLDivElement>(null);
     const blockRefs = useRef<(HTMLDivElement | null)[]>([]);
@@ -78,15 +87,47 @@ export function SpaceSwitcher({
     const isClosingRef = useRef(false);
 
     // 弧线偏移追踪
-    const anchorCenterX = anchorRect
-        ? anchorRect.left + anchorRect.width / 2
+    const initialAnchorCenterX = anchor
+        ? anchor.rect.left + anchor.rect.width / 2
         : window.innerWidth / 2;
-    const mouseXRef = useRef(anchorCenterX);
+    const anchorCenterXRef = useRef(initialAnchorCenterX);
+    const mouseXRef = useRef(initialAnchorCenterX);
     const currentOffsetRef = useRef(0);
     const rafRef = useRef<number>(0);
 
     // 缩放插值（用于平滑 hover 缩放）
     const currentScalesRef = useRef<number[]>([]);
+
+    // 实时同步锚点位置：跟随 Dock 宽度变化（如切换不同图标数量的 Space 时的宽度过渡）
+    const syncAnchorPosition = useCallback(() => {
+        const container = containerRef.current;
+        if (!container) return;
+
+        const dockEl = anchorContainerRef.current;
+        if (dockEl && anchor) {
+            const liveDockRect = dockEl.getBoundingClientRect();
+            const scaleRatio = anchor.dockHeight > 0
+                ? liveDockRect.height / anchor.dockHeight
+                : 1;
+            const liveRight = liveDockRect.right - anchor.rightInset * scaleRatio;
+            const liveTop = liveDockRect.top + anchor.topInset * scaleRatio;
+
+            container.style.right = `${window.innerWidth - liveRight}px`;
+            container.style.bottom = `${window.innerHeight - liveTop + 8}px`;
+            anchorCenterXRef.current = liveRight - (anchor.rect.width * scaleRatio) / 2;
+            return;
+        }
+
+        if (anchor) {
+            container.style.right = `${window.innerWidth - anchor.rect.right}px`;
+            container.style.bottom = `${window.innerHeight - anchor.rect.top + 8}px`;
+            anchorCenterXRef.current = anchor.rect.left + anchor.rect.width / 2;
+        } else {
+            container.style.right = '20px';
+            container.style.bottom = '100px';
+            anchorCenterXRef.current = window.innerWidth / 2;
+        }
+    }, [anchor, anchorContainerRef]);
 
     // 更新所有块的位置（弧线 + 旋转 + 悬停缩放 + 背景色）
     const updateBlockPositions = useCallback(() => {
@@ -129,6 +170,7 @@ export function SpaceSwitcher({
 
     // 入场动画：对外层容器统一执行，从底部中心展开
     useLayoutEffect(() => {
+        syncAnchorPosition();
         if (containerRef.current) {
             // 测量第一个块的宽度，计算中心点（块是 right:0 绝对定位，所以中心在 -blockWidth/2）
             const firstBlock = blockRefs.current[blockRefs.current.length - 1];
@@ -139,24 +181,28 @@ export function SpaceSwitcher({
             }
             switcherFadeIn(containerRef.current, ANIMATION_DURATION);
         }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    // 动画循环
+    // 动画循环：持续同步 Dock 锚点位置 + 驱动弧线/悬停缩放
     useEffect(() => {
         let running = true;
         const loop = () => {
             if (!running) return;
-            const targetOffset = Math.max(-CURVE_MAX_OFFSET,
-                Math.min(CURVE_MAX_OFFSET,
-                    (mouseXRef.current - anchorCenterX) * CURVE_INTENSITY
-                ));
+            syncAnchorPosition();
+            const targetOffset = isClosingRef.current
+                ? 0
+                : Math.max(-CURVE_MAX_OFFSET,
+                    Math.min(CURVE_MAX_OFFSET,
+                        (mouseXRef.current - anchorCenterXRef.current) * CURVE_INTENSITY
+                    ));
             currentOffsetRef.current += (targetOffset - currentOffsetRef.current) * LERP_FACTOR;
             updateBlockPositions();
             rafRef.current = requestAnimationFrame(loop);
         };
         rafRef.current = requestAnimationFrame(loop);
         return () => { running = false; cancelAnimationFrame(rafRef.current); };
-    }, [anchorCenterX, updateBlockPositions]);
+    }, [syncAnchorPosition, updateBlockPositions]);
 
     // 退场动画：对外层容器统一执行退场
     const triggerExit = useCallback(() => {
@@ -214,14 +260,10 @@ export function SpaceSwitcher({
         };
     }, [handlePointerMove, handlePointerUp]);
 
-    const wrapperStyle: React.CSSProperties = anchorRect
-        ? {
-            position: 'fixed',
-            bottom: window.innerHeight - anchorRect.top + 8,
-            right: window.innerWidth - anchorRect.right,
-            zIndex: 'var(--z-space-switcher-content)',
-        }
-        : { position: 'fixed', bottom: 100, right: 20, zIndex: 'var(--z-space-switcher-content)' };
+    const wrapperStyle: React.CSSProperties = {
+        position: 'fixed',
+        zIndex: 'var(--z-space-switcher-content)',
+    };
 
     if (spaces.length <= 1) {
         onClose();

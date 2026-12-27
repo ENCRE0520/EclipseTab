@@ -91,21 +91,12 @@
 .active,
 .active:hover {
     transform: none;
-    box-shadow:
-        0 0 0 2px var(--settings-control-accent, var(--blue-500)),
-        inset 0 0 0 2px rgba(255, 255, 255, 0.9);
-}
-
-[data-theme='default'] .active,
-[data-theme='default'] .active:hover {
     box-shadow: 0 0 0 2px var(--settings-control-accent, var(--blue-500));
 }
 
 [data-theme='dark'] .active,
 [data-theme='dark'] .active:hover {
-    box-shadow:
-        0 0 0 2px var(--blue-400),
-        inset 0 0 0 2px rgba(28, 28, 30, 0.85);
+    box-shadow: 0 0 0 2px var(--blue-400);
 }
 
 .image {

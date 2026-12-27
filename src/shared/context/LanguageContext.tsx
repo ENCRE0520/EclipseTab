@@ -29,6 +29,8 @@ interface Translations {
         addCountdownWidget: string;
         coinWidget: string;
         addCoinWidget: string;
+        diceWidget: string;
+        addDiceWidget: string;
         clockWidget: string;
         addClockWidget: string;
         analogClockWidget: string;
@@ -71,6 +73,29 @@ interface Translations {
         importBackupConfirm: string;
         backupFailed: string;
         restoreFailed: string;
+        customSearchEngines: string;
+        customSearchEnginesEmptyMeta: string;
+        customSearchEnginesCountMeta: string;
+        customSearchManage: string;
+        customSearchListTitle: string;
+        customSearchActiveBadge: string;
+        customSearchSetActive: string;
+        customSearchMoveUp: string;
+        customSearchMoveDown: string;
+        customSearchMinOneTip: string;
+        customSearchResetDefaults: string;
+        customSearchAddTitle: string;
+        customSearchEditTitle: string;
+        customSearchNameLabel: string;
+        customSearchNamePlaceholder: string;
+        customSearchUrlLabel: string;
+        customSearchUrlPlaceholder: string;
+        customSearchUrlHint: string;
+        customSearchPresetsTitle: string;
+        customSearchAdded: string;
+        customSearchNameRequired: string;
+        customSearchUrlInvalid: string;
+        customSearchDuplicateUrl: string;
     };
     search: {
         searchBy: string;
@@ -235,6 +260,8 @@ const translations: Record<Language, Translations> = {
             addCountdownWidget: 'Add countdown',
             coinWidget: 'Coin flip',
             addCoinWidget: 'Add coin flip',
+            diceWidget: 'Dice',
+            addDiceWidget: 'Add dice',
             clockWidget: 'Digital clock',
             addClockWidget: 'Add live clock',
             analogClockWidget: 'Round clock',
@@ -277,6 +304,29 @@ const translations: Record<Language, Translations> = {
             importBackupConfirm: 'Importing will overwrite current spaces, links, stickers, wallpaper, and settings. Continue?',
             backupFailed: 'Backup failed',
             restoreFailed: 'Restore failed',
+            customSearchEngines: 'Search Engines',
+            customSearchEnginesEmptyMeta: 'Manage built-in & custom engines',
+            customSearchEnginesCountMeta: '{count} search engines',
+            customSearchManage: 'Manage',
+            customSearchListTitle: 'Configured engines',
+            customSearchActiveBadge: 'Active',
+            customSearchSetActive: 'Click to set as active',
+            customSearchMoveUp: 'Move up',
+            customSearchMoveDown: 'Move down',
+            customSearchMinOneTip: 'Keep at least one search engine',
+            customSearchResetDefaults: 'Restore defaults',
+            customSearchAddTitle: 'Add search engine',
+            customSearchEditTitle: 'Edit search engine',
+            customSearchNameLabel: 'Name',
+            customSearchNamePlaceholder: 'e.g. GitHub, Bilibili',
+            customSearchUrlLabel: 'URL',
+            customSearchUrlPlaceholder: 'https://example.com/search?q=%s',
+            customSearchUrlHint: 'Use %s where your query goes (e.g. site:reddit.com+%s).',
+            customSearchPresetsTitle: 'Quick-add site search',
+            customSearchAdded: 'Added',
+            customSearchNameRequired: 'Please enter a name for the search engine.',
+            customSearchUrlInvalid: 'Please enter a valid http/https URL template.',
+            customSearchDuplicateUrl: 'This search URL is already added.',
         },
         search: {
             searchBy: 'Search by',
@@ -439,6 +489,8 @@ const translations: Record<Language, Translations> = {
             addCountdownWidget: '添加倒数日',
             coinWidget: '硬币',
             addCoinWidget: '添加硬币',
+            diceWidget: '骰子',
+            addDiceWidget: '添加骰子',
             clockWidget: '数字时钟',
             addClockWidget: '添加实时时间',
             analogClockWidget: '圆形时钟',
@@ -481,6 +533,29 @@ const translations: Record<Language, Translations> = {
             importBackupConfirm: '导入会覆盖当前空间、链接、贴纸、壁纸和设置。确定继续吗？',
             backupFailed: '备份失败',
             restoreFailed: '恢复失败',
+            customSearchEngines: '搜索引擎',
+            customSearchEnginesEmptyMeta: '管理已有引擎或添加站内搜索',
+            customSearchEnginesCountMeta: '共 {count} 个搜索引擎',
+            customSearchManage: '管理',
+            customSearchListTitle: '已有搜索引擎',
+            customSearchActiveBadge: '当前',
+            customSearchSetActive: '点击设为当前搜索引擎',
+            customSearchMoveUp: '上移',
+            customSearchMoveDown: '下移',
+            customSearchMinOneTip: '至少保留一个搜索引擎',
+            customSearchResetDefaults: '恢复默认',
+            customSearchAddTitle: '添加搜索引擎',
+            customSearchEditTitle: '编辑搜索引擎',
+            customSearchNameLabel: '名称',
+            customSearchNamePlaceholder: '例如 GitHub、B站',
+            customSearchUrlLabel: '搜索网址',
+            customSearchUrlPlaceholder: 'https://example.com/search?q=%s',
+            customSearchUrlHint: '用 %s 代表关键词，也支持 site:域名 %s 做站内搜索。',
+            customSearchPresetsTitle: '快速添加垂直站内搜索',
+            customSearchAdded: '已添加',
+            customSearchNameRequired: '请输入搜索引擎名称。',
+            customSearchUrlInvalid: '请输入有效的 http/https 搜索网址模板。',
+            customSearchDuplicateUrl: '该搜索网址已经添加过了。',
         },
         search: {
             searchBy: '使用',

@@ -9,6 +9,7 @@ import { PosterClockWidget } from './PosterClockWidget';
 import { FocusWidget } from './FocusWidget';
 import { CountdownWidget } from './CountdownWidget';
 import { CoinWidget } from './CoinWidget';
+import { DiceWidget } from './DiceWidget';
 
 export const ProductivityWidget = React.memo(function ProductivityWidget({ sticker, preview = false, scale = sticker.scale || 1, shakeClockRef }: {
     sticker: Sticker; preview?: boolean; scale?: number; shakeClockRef?: React.Ref<ShakeClockHandle>;
@@ -21,6 +22,8 @@ export const ProductivityWidget = React.memo(function ProductivityWidget({ stick
     if (sticker.widgetType === 'calendar') return <CalendarWidget scale={scale} preview={preview} />;
     if (sticker.widgetType === 'coin') return <CoinWidget scale={scale} preview={preview} value={sticker.coin}
         onChange={coin => updateSticker(sticker.id, { coin })} />;
+    if (sticker.widgetType === 'dice') return <DiceWidget scale={scale} preview={preview} value={sticker.dice}
+        onChange={dice => updateSticker(sticker.id, { dice })} />;
     if (sticker.widgetType === 'focus') return <FocusWidget scale={scale} preview={preview} value={sticker.focus}
         onChange={focus => updateSticker(sticker.id, { focus })} />;
     return <CountdownWidget scale={scale} preview={preview} value={sticker.countdown}
