@@ -1,24 +1,26 @@
 import React, { useEffect, useRef } from 'react';
-import { SKY_TIME_PRESETS, type SkyTimeMode } from '@/features/theme/constants/gradients';
+import { GRADIENT_PRESETS, getSkyColorsForMode, type SkyTimeMode } from '@/features/theme/constants/gradients';
 import { getAdaptiveBgFrameIntervalMs } from '@/features/theme/utils/bgPerfMode';
 
 interface CloudSkyEffectProps {
     skyTimeMode: SkyTimeMode;
     isDefaultSky: boolean;
+    gradientId?: string | null;
     className?: string;
     style?: React.CSSProperties;
 }
 
 interface ClickImpulse {
-    x: number;        // 屏幕归一化 X (0..1)
-    y: number;        // 屏幕归一化 Y (0..1)
-    age: number;      // 已经过秒数
-    strength: number; // 初始打散力度
+    x: number;          // 屏幕归一化 X (0..1)
+    y: number;          // 屏幕归一化 Y (0..1)
+    age: number;        // 已经过秒数
+    strength: number;   // 初始打散力度
+    decaySpeed: number; // 消散恢复速率倍率（连续多点时平滑加速最早槽位恢复）
     active: boolean;
 }
 
-const MAX_CLICKS = 6;
-const CLICK_LIFETIME = 9.0; // 点击打散后约 9 秒随风自然愈合
+const MAX_CLICKS = 24;
+const CLICK_LIFETIME = 11.0; // 点击消散后缓慢随风重新凝结
 
 // 与 GlobeTexture 保持一致：点击在这些交互元素或贴纸上时不触发打散云朵
 const INTERACTIVE_UI_SELECTORS = [
@@ -66,6 +68,8 @@ const FRAG_SRC = `
   uniform vec3 u_litColor;
   uniform vec3 u_midColor;
   uniform vec3 u_shadowColor;
+  uniform vec3 u_skyTopColor;
+  uniform vec3 u_skyLowColor;
   uniform float u_hasClicks;
   uniform vec4 u_clicks[${MAX_CLICKS}]; // (uvX, uvY, age, strength)
 
@@ -74,64 +78,98 @@ const FRAG_SRC = `
     return texture2D(u_noise, p);
   }
 
-  // 计算点击打散场：返回 (uv偏移X, uv偏移Y, 密度侵蚀量)
-  vec3 computeScatter(vec2 uv, float aspect, float layerWind) {
-    if (u_hasClicks < 0.5) return vec3(0.0);
-    vec2 totalWarp = vec2(0.0);
-    float totalErode = 0.0;
+  // 计算柔和的宏观云量消散场：三瓣非对称平滑高斯 + 双尺度域扭曲 + 平滑外窗（零外圈截断环、零正圆轮廓），
+  // 通过平滑降低 cumulusField 的大尺度包络 macro，让云朵自身的花菜起伏与棉絮自然长出柔和凹陷与空隙
+  float computeDissipate(vec2 uv, vec2 pLayer, float aspect, float layerWindRatio, float baseRadius, float delay) {
+    if (u_hasClicks < 0.5) return 0.0;
+    float dissolve = 0.0;
 
     for (int i = 0; i < ${MAX_CLICKS}; i++) {
       vec4 ck = u_clicks[i];
-      if (ck.w > 0.001) {
-        float age = ck.z;
-        // 冲量快速展开，随后极缓慢随风消散愈合
-        float rise = smoothstep(0.0, 0.28, age);
-        float decay = exp(-age * 0.36) * ck.w;
-        float env = rise * decay;
+      if (ck.w <= 0.001) break;
 
-        // 打散中心会跟着当前云层一起缓慢向右漂移
-        vec2 center = vec2(ck.x + age * layerWind, ck.y);
-        vec2 diff = uv - center;
-        diff.x *= aspect;
+      float age = max(0.0, ck.z - delay);
+      if (age <= 0.0001) continue;
 
-        float dist = length(diff);
-        float radius = 0.14 + age * 0.022;
-        float mask = exp(-(dist * dist) / (radius * radius)) * env;
+      // 柔和化散（0~0.6s），自然留白后极缓慢重新凝结
+      float rise = 1.0 - exp(-age * 3.8);
+      float recondense = 1.0 - smoothstep(2.4, ${CLICK_LIFETIME.toFixed(1)}, age);
+      float env = rise * recondense * recondense * ck.w;
+      if (env < 0.002) continue;
 
-        vec2 dir = normalize(diff + vec2(0.0001));
-        // 轻微旋涡 + 径向吹散
-        vec2 swirl = vec2(-dir.y, dir.x) * 0.45;
-        totalWarp += (dir + swirl) * (mask * 0.055);
-        totalErode += mask * 0.58;
-      }
+      // 消散区域锁定在当前云层随风漂移的同一块云体上
+      float perspCk = mix(0.86, 1.24, smoothstep(0.0, 0.62, ck.y));
+      float driftX = (layerWindRatio * age) / max(0.35, perspCk * aspect);
+      vec2 center = vec2(ck.x + driftX, ck.y);
+      vec2 diff = uv - center;
+      diff.x *= aspect;
+
+      float radius = baseRadius * (1.0 + 0.34 * (1.0 - exp(-age * 0.95)));
+      float dist2 = dot(diff, diff);
+      float maxR = radius * 3.8;
+      if (dist2 > maxR * maxR) continue;
+
+      // 严格位于早退半径内的平滑径向衰减窗，确保外沿归零后再截断，彻底消除最外圈可见圆环
+      float outerWindow = 1.0 - smoothstep(radius * 1.9, radius * 3.6, sqrt(dist2));
+
+      // 每次点击独立随机倾角与三瓣非对称偏心高斯，打破单一中心正圆感
+      vec2 h = fract(sin(vec2(
+        dot(ck.xy, vec2(127.1, 311.7)),
+        dot(ck.xy, vec2(269.5, 183.3))
+      )) * 43758.5453);
+      float ang = (h.x - 0.5) * 2.2;
+      float ca = cos(ang);
+      float sa = sin(ang);
+      vec2 local = vec2(ca * diff.x - sa * diff.y, sa * diff.x + ca * diff.y);
+      // 顺风横向舒展
+      local *= vec2(0.74, 1.32);
+
+      // 双尺度云湍流域扭曲 + 平滑斑块调制，让消散区域自然呈现不规则云隙
+      vec4 wNoise = sampleN(pLayer * 0.62 + vec2(-age * 0.02, h.y * 0.7));
+      vec4 pNoise = sampleN(pLayer * 1.18 + vec2(h.x * 1.3, -age * 0.015));
+      vec2 warpVec = (vec2(wNoise.r, wNoise.a) - 0.5) * 1.35 + (vec2(pNoise.g, pNoise.b) - 0.5) * 0.65;
+      vec2 warped = local + warpVec * radius;
+
+      vec2 lobe1Offset = vec2((h.x - 0.5) * 0.45, (h.y - 0.5) * 0.35) * radius;
+      vec2 lobe2Offset = vec2((h.y - 0.5) * 1.05, (0.5 - h.x) * 0.65) * radius;
+      vec2 lobe3Offset = vec2((0.5 - h.x) * 0.90, (h.y - 0.5) * 0.75) * radius;
+      float invR2 = 1.0 / max(1e-5, radius * radius);
+      float g1 = exp(-dot(warped - lobe1Offset, warped - lobe1Offset) * invR2 * 1.55) * 0.92;
+      float g2 = exp(-dot(warped - lobe2Offset, warped - lobe2Offset) * invR2 * 2.25) * 0.78;
+      float g3 = exp(-dot(warped - lobe3Offset, warped - lobe3Offset) * invR2 * 2.65) * 0.68;
+      float softLobe = 1.0 - (1.0 - g1) * (1.0 - g2) * (1.0 - g3);
+      float cloudPatch = 0.42 + 0.85 * smoothstep(0.16, 0.84, wNoise.g * 0.55 + pNoise.r * 0.45);
+
+      float localDissolve = clamp(softLobe * cloudPatch, 0.0, 1.0) * outerWindow * env;
+      dissolve = 1.0 - (1.0 - dissolve) * (1.0 - localDissolve);
     }
-    return vec3(totalWarp, totalErode);
+    return clamp(dissolve, 0.0, 1.0);
   }
 
-  // 连续的积云密度场（采用 Domain Warping + 对比度拉伸，确保既有干净蓝天又有饱满厚实的立体积云）
-  float cumulusField(vec2 p, float t, float detailWeight) {
+  // 连续的柔和积云/薄雾密度场（低反差大尺度包络 + 轻柔边缘棉絮，杜绝尖锐折痕与生硬明暗）
+  float cumulusField(vec2 p, float t, float detailWeight, float erode) {
     vec4 n0 = sampleN(p * 0.30 + vec2(-t * 0.07, t * 0.015));
-    // 域扭曲让云朵呈现被气流吹拂的有机轮廓
+    // 域扭曲让云雾呈现被气流吹拂的柔和有机轮廓
     vec2 warp = (vec2(n0.r, n0.a) - 0.5) * 0.34;
 
     vec4 n1 = sampleN(p * 0.64 + warp + vec2(-t * 0.12, -t * 0.025));
     vec4 n2 = sampleN(p * 1.42 + warp * 0.70 + vec2(-t * 0.20, t * 0.04));
     vec4 n3 = sampleN(p * 2.95 + vec2(-t * 0.26, -t * 0.03));
 
-    // 拉伸大尺度云团包络动态范围，避免多通道平均导致数值全部挤在 0.5 附近
+    // 适度舒展的大尺度包络（1.28 避免非黑即白过曝与陡峭断层）
     float rawMacro = n0.r * 0.62 + n1.r * 0.38;
-    float macro = clamp((rawMacro - 0.5) * 1.65 + 0.5, 0.0, 1.0);
+    float macro = clamp((rawMacro - 0.5) * 1.28 + 0.5 - erode * 0.72, 0.0, 1.0);
 
-    // 用积云花菜起伏与高频棉絮雕刻云朵边缘，而不是稀释主云厚度
-    float billow = (n1.g * 0.58 + n2.g * 0.42) - 0.48;
+    // 轻柔的云冠起伏与边缘棉絮（收敛高频增益，保留通透轻盈的雾感）
+    float billow = (n1.g * 0.60 + n2.g * 0.40) - 0.48;
     float wisp = (n2.b * 0.55 + n3.b * 0.45) - 0.50;
-    float edgeBand = 1.0 - smoothstep(0.62, 0.96, macro) * 0.55;
+    float edgeBand = 1.0 - smoothstep(0.56, 0.94, macro) * 0.58;
 
-    return clamp(macro + (billow * 0.36 + wisp * 0.18 * detailWeight) * edgeBand, 0.0, 1.0);
+    return clamp(macro + (billow * 0.24 + wisp * 0.11 * detailWeight) * edgeBand, 0.0, 1.0);
   }
 
   // 高空连续薄雾 / 卷云丝缕场（拉长流线 + 通透薄纱感）
-  float cirrusField(vec2 p, float t) {
+  float cirrusField(vec2 p, float t, float erode) {
     vec4 w1 = sampleN(p * vec2(0.28, 0.52) + vec2(-t * 0.06, 0.0));
     vec2 flow = vec2((w1.r - 0.5) * 0.50, (w1.a - 0.5) * 0.20);
 
@@ -139,103 +177,117 @@ const FRAG_SRC = `
     vec4 c2 = sampleN(p * vec2(1.25, 2.35) + flow * 0.8 + vec2(-t * 0.16, -t * 0.02));
 
     float veil = c1.r * 0.54 + c1.a * 0.24 + c2.b * 0.22;
-    float patchMask = smoothstep(0.32, 0.78, w1.g * 0.60 + w1.r * 0.40);
-    return veil * (0.35 + 0.65 * patchMask);
+    float patchMask = smoothstep(0.30, 0.80, w1.g * 0.60 + w1.r * 0.40 - erode * 0.52);
+    return max(0.0, veil * (0.35 + 0.65 * patchMask) - erode * 0.26);
   }
 
   void main() {
     float aspect = u_resolution.x / max(1.0, u_resolution.y);
     vec2 uv = v_uv;
 
-    // 仅在页面上半部分自然分布，向中线以下柔和渐隐融入天空
-    float upperSkyMask = smoothstep(0.64, 0.12, uv.y);
-    float highSkyMask = smoothstep(0.54, 0.04, uv.y);
+    // 仅在页面上半部分自然分布，向中线以下柔和渐隐融入背景天空
+    float upperSkyMask = smoothstep(0.66, 0.08, uv.y);
+    float highSkyMask = smoothstep(0.56, 0.04, uv.y);
     if (upperSkyMask < 0.002) discard;
 
+    // 随屏幕垂直高度实时采样对应背景天色，让云雾暗部与薄边自然化入上下不同的背景色带
+    float skyGradT = smoothstep(0.0, 0.62, uv.y);
+    vec3 localSky = mix(u_skyTopColor, u_skyLowColor, skyGradT);
+    vec3 localShadow = mix(u_shadowColor, localSky, 0.46);
+    vec3 localMid = mix(u_midColor, localSky, 0.16);
+    // 顶部更深邃的天穹处略微收敛云顶亮度，避免暗色天顶下云雾发白过曝
+    vec3 localLit = mix(u_litColor, localMid, (1.0 - skyGradT) * 0.18);
+
     // 轻微透视感：越靠近顶部越开阔，越靠近上半屏下沿略微收紧压缩（模拟仰望真实天穹）
-    float persp = mix(0.86, 1.24, smoothstep(0.0, 0.62, uv.y));
+    float persp = mix(0.86, 1.24, skyGradT);
     vec2 skyP = vec2((uv.x - 0.5) * aspect, uv.y) * persp + u_seed;
 
-    // 光源方向（右上方太阳）
-    vec2 sunStep = vec2(0.065, -0.055);
+    // 光源方向（右上方太阳，拉宽采样步距以获得丝滑的大尺度散射渐变）
+    vec2 sunStep = vec2(0.085, -0.068);
 
     // =====================================================================
-    // 1. 远景层：高空连绵薄雾与丝缕卷云（柔和过渡，自然衔接中景）
+    // 1. 远景层：高空连绵薄雾与丝缕卷云（极轻透，与背景天空无缝衔接）
     // =====================================================================
     float aFar = 0.0;
     vec3 colFar = vec3(0.0);
     if (highSkyMask > 0.002) {
-      vec3 scFar = computeScatter(uv, aspect, 0.0028);
-      vec2 pFar = skyP * vec2(0.76, 1.18) + vec2(-u_time * 0.0040, 0.0) - scFar.xy * 0.65;
-      float dFar = cirrusField(pFar, u_time * 0.018) - scFar.z * 0.55;
-      aFar = smoothstep(0.44, 0.86, dFar) * highSkyMask * 0.46;
+      vec2 pFar = skyP * vec2(0.76, 1.18) + vec2(-u_time * 0.0040, 0.0);
+      float disFar = computeDissipate(uv, pFar, aspect, 0.00526, 0.125, 0.08);
+      float dFar = cirrusField(pFar, u_time * 0.018, disFar);
+      aFar = smoothstep(0.36, 0.88, dFar) * highSkyMask * 0.34;
       if (aFar > 0.002) {
-        colFar = mix(u_shadowColor, u_midColor, 0.72);
-        colFar = mix(colFar, u_litColor, smoothstep(0.48, 0.88, dFar) * 0.45);
+        colFar = mix(localShadow, localMid, 0.65);
+        colFar = mix(colFar, localLit, smoothstep(0.45, 0.92, dFar) * 0.34);
       }
     }
 
     // =====================================================================
-    // 2. 中景层：连绵舒展的层积云带（与远/近景速度和柔度自然咬合）
+    // 2. 中景层：连绵舒展的柔和层积云带（宽羽化 + 低频柔和受光，消除尖锐明暗）
     // =====================================================================
-    vec3 scMid = computeScatter(uv, aspect, 0.0050);
-    vec2 pMid = skyP * vec2(0.84, 1.22) + vec2(-u_time * 0.0072 + 3.1, 1.7) - scMid.xy * 0.9;
+    vec2 pMid = skyP * vec2(0.84, 1.22) + vec2(-u_time * 0.0072 + 3.1, 1.7);
+    float disMid = computeDissipate(uv, pMid, aspect, 0.00857, 0.110, 0.04);
 
     float midSoftZone = sampleN(pMid * 0.26 + vec2(-u_time * 0.003, 0.4)).a;
-    float midDetail = mix(0.34, 0.68, smoothstep(0.28, 0.72, midSoftZone));
-    float dMid = cumulusField(pMid, u_time * 0.024, midDetail) - scMid.z * 0.75;
+    float midDetail = mix(0.28, 0.56, smoothstep(0.24, 0.76, midSoftZone));
+    float dMid = cumulusField(pMid, u_time * 0.024, midDetail, disMid);
 
-    float midFeather = mix(0.20, 0.12, smoothstep(0.28, 0.74, midSoftZone));
-    float aMid = smoothstep(0.56 - midFeather, 0.56 + midFeather, dMid) * upperSkyMask * 0.72;
+    float midFeather = mix(0.26, 0.17, smoothstep(0.24, 0.76, midSoftZone));
+    float aMid = smoothstep(0.54 - midFeather, 0.54 + midFeather, dMid) * upperSkyMask * 0.50;
 
-    // 中景柔和定向受光（无云像素跳过受光采样，数学完全等价）
+    // 中景采用低频宏观受光，杜绝高频浮雕感与明暗断层
     vec3 colMid = vec3(0.0);
     if (aMid > 0.003) {
-      float dMidLit = cumulusField(pMid + sunStep * 0.80, u_time * 0.024, midDetail * 0.6);
-      float midShadow = clamp((dMidLit - dMid) * 2.4 + 0.36, 0.0, 1.0);
-      colMid = mix(u_litColor, u_midColor, smoothstep(0.10, 0.58, midShadow));
-      colMid = mix(colMid, u_shadowColor, smoothstep(0.40, 0.92, midShadow) * 0.58);
+      float dMidLit = cumulusField(pMid + sunStep * 1.05, u_time * 0.024, 0.14, disMid);
+      float midOd = (dMidLit - dMid) * 1.05 + (dMid - 0.5) * 0.22;
+      float midShade = smoothstep(-0.34, 0.86, midOd + 0.24);
+      colMid = mix(localLit, localMid, smoothstep(0.0, 0.66, midShade));
+      colMid = mix(colMid, localShadow, smoothstep(0.26, 1.0, midShade) * 0.52);
+      // 薄边轻柔融入背景天色
+      colMid = mix(localSky, colMid, smoothstep(0.0, 0.42, aMid));
     }
 
     // =====================================================================
-    // 3. 近景层：柔和立体的蓬松积云（收敛高光防过曝、缩小与中景反差）
+    // 3. 近景层：轻盈通透的柔雾积云（柔和体积散射 + 克制高光防过曝）
     // =====================================================================
-    float nearMask = smoothstep(0.60, 0.12, uv.y);
+    float nearMask = smoothstep(0.62, 0.10, uv.y);
     float aNear = 0.0;
     vec3 colNear = vec3(0.0);
     if (nearMask > 0.002) {
-      vec3 scNear = computeScatter(uv, aspect, 0.0076);
-      vec2 pNear = skyP * vec2(0.72, 1.12) + vec2(-u_time * 0.0110 + 7.4, 4.2) - scNear.xy * 1.15;
+      vec2 pNear = skyP * vec2(0.72, 1.12) + vec2(-u_time * 0.0110 + 7.4, 4.2);
+      float disNear = computeDissipate(uv, pNear, aspect, 0.01528, 0.095, 0.0);
 
-      // 近景云内部随机区域模糊（边缘柔度与中景平滑衔接，不显得硬切分层）
       float nearSoftZone = sampleN(pNear * 0.28 + vec2(-u_time * 0.004, 2.1)).a;
-      float nearSharpness = smoothstep(0.24, 0.70, nearSoftZone);
-      float dNear = cumulusField(pNear, u_time * 0.032, mix(0.45, 0.88, nearSharpness)) - scNear.z;
+      float nearSharpness = smoothstep(0.22, 0.74, nearSoftZone);
+      float dNear = cumulusField(pNear, u_time * 0.032, mix(0.35, 0.68, nearSharpness), disNear);
 
-      float nearFeather = mix(0.18, 0.095, nearSharpness);
-      float nearCore = smoothstep(0.56 - nearFeather, 0.56 + nearFeather, dNear);
-      float nearHalo = smoothstep(0.42, 0.66, dNear) * 0.26;
-      aNear = clamp(max(nearCore, nearHalo), 0.0, 1.0) * nearMask * 0.84;
+      float nearFeather = mix(0.24, 0.15, nearSharpness);
+      float nearCore = smoothstep(0.55 - nearFeather, 0.55 + nearFeather, dNear);
+      float nearHalo = smoothstep(0.36, 0.68, dNear) * 0.24;
+      aNear = clamp(max(nearCore, nearHalo), 0.0, 1.0) * nearMask * 0.62;
 
-      // 柔和体积光步进（无云像素跳过两次光照采样，数学完全等价）
+      // 宽步距低频柔和体积散射：平滑过渡云顶到云腹，杜绝生硬明暗交界线和白块过曝
       if (aNear > 0.003) {
-        float dLit1 = cumulusField(pNear + sunStep * 0.60, u_time * 0.032, 0.60);
-        float dLit2 = cumulusField(pNear + sunStep * 1.35, u_time * 0.032, 0.35);
-        float opticalDepth = clamp((dLit1 - dNear) * 2.2 + (dLit2 - dNear) * 1.5, -0.35, 1.0);
-        float thickness = smoothstep(0.48, 0.88, dNear);
+        float dLit1 = cumulusField(pNear + sunStep * 0.85, u_time * 0.032, 0.18, disNear);
+        float dLit2 = cumulusField(pNear + sunStep * 1.95, u_time * 0.032, 0.05, disNear);
+        float opticalDepth = (dLit1 - dNear) * 0.92 + (dLit2 - dNear) * 0.68;
+        float thickness = smoothstep(0.34, 0.92, dNear);
 
-        float shadeAmount = smoothstep(-0.18, 0.68, opticalDepth + thickness * 0.30 + 0.10);
-        colNear = mix(u_litColor, u_midColor, smoothstep(0.05, 0.45, shadeAmount));
-        colNear = mix(colNear, u_shadowColor, smoothstep(0.36, 0.90, shadeAmount) * 0.74);
+        float shadeAmount = smoothstep(-0.38, 0.92, opticalDepth + thickness * 0.24 + 0.22);
+        // 用略带过渡的柔和高光色起步，避免大片迎光面死白过曝
+        vec3 crestCol = mix(localMid, localLit, 0.88);
+        colNear = mix(crestCol, localMid, smoothstep(0.0, 0.64, shadeAmount));
+        colNear = mix(colNear, localShadow, smoothstep(0.28, 1.0, shadeAmount) * 0.56);
 
-        // 克制的向阳亮边（仅在极少数迎光峰顶提亮，杜绝大面积过曝）
-        float silverLining = smoothstep(0.56, 0.84, dNear) * clamp(-opticalDepth * 1.5, 0.0, 1.0);
-        colNear = mix(colNear, u_litColor, silverLining * 0.28);
+        // 极克制的迎光薄纱微光，保留层次不刺眼
+        float softRim = smoothstep(0.52, 0.88, dNear) * (1.0 - smoothstep(-0.32, 0.02, opticalDepth));
+        colNear = mix(colNear, localLit, softRim * 0.14);
+        // 边缘薄雾与背景天色平滑融合
+        colNear = mix(localSky, colNear, smoothstep(0.0, 0.36, aNear));
       }
     }
 
     // =====================================================================
-    // 从远到近做标准预乘 Alpha 合成（远景薄雾 -> 中景云带 -> 近景立体积云）
+    // 从远到近做标准预乘 Alpha 合成（远景薄雾 -> 中景云带 -> 近景柔雾积云）
     // =====================================================================
     vec3 outCol = colFar * aFar;
     float outAlpha = aFar;
@@ -367,75 +419,111 @@ function createTileableNoiseTextureData(size: number): Uint8Array {
     return data;
 }
 
-/** 根据毛玻璃默认天空时段平滑适配云朵受光面与体积暗部色调 */
+type RgbTuple = [number, number, number];
+
+interface CloudSkyPalette {
+    lit: RgbTuple;
+    mid: RgbTuple;
+    shadow: RgbTuple;
+    skyTop: RgbTuple;
+    skyLow: RgbTuple;
+}
+
+function hexToRgb01(hex: string): RgbTuple {
+    const clean = hex.startsWith('#') ? hex.slice(1) : hex;
+    return [
+        parseInt(clean.slice(0, 2), 16) / 255,
+        parseInt(clean.slice(2, 4), 16) / 255,
+        parseInt(clean.slice(4, 6), 16) / 255,
+    ];
+}
+
+function mixRgb(a: RgbTuple, b: RgbTuple, t: number): RgbTuple {
+    return [
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+    ];
+}
+
+function rgbLuma(c: RgbTuple): number {
+    return c[0] * 0.299 + c[1] * 0.587 + c[2] * 0.114;
+}
+
+/** 从当前背景（默认动态天空 6 色标或自定义预设渐变）连续推导云雾配色，防止过曝并与背景自然融合 */
 function getCloudPalette(
     skyTimeMode: SkyTimeMode,
     isDefaultSky: boolean,
-): { lit: [number, number, number]; mid: [number, number, number]; shadow: [number, number, number] } {
-    if (!isDefaultSky) {
-        return {
-            lit: [0.96, 0.975, 0.995],
-            mid: [0.87, 0.93, 0.985],
-            shadow: [0.66, 0.82, 0.97],
-        };
+    gradientId?: string | null,
+): CloudSkyPalette {
+    let skyTop: RgbTuple;
+    let skyMid: RgbTuple;
+    let skyLow: RgbTuple;
+    let horizon: RgbTuple;
+
+    if (isDefaultSky) {
+        const [c0, c1, c2, c3, c4, c5] = getSkyColorsForMode(skyTimeMode).map(hexToRgb01);
+        skyTop = mixRgb(c0, c1, 0.45);
+        skyMid = mixRgb(c1, c2, 0.55);
+        skyLow = mixRgb(c2, c3, 0.58);
+        horizon = mixRgb(c4, c5, 0.55);
+    } else {
+        const preset = GRADIENT_PRESETS.find((p) => p.id === gradientId);
+        const hexMatches = preset?.gradient.match(/#[0-9a-fA-F]{6}/g);
+        if (hexMatches && hexMatches.length >= 2) {
+            // createArchedGradient 按 position 从大到小排列，反转后索引 0 为顶部、末尾为底部
+            const stops = [...hexMatches].reverse().map(hexToRgb01);
+            const sampleAt = (t: number): RgbTuple => {
+                const scaled = Math.max(0, Math.min(1, t)) * (stops.length - 1);
+                const idx = Math.floor(scaled);
+                const frac = scaled - idx;
+                return mixRgb(stops[idx], stops[Math.min(stops.length - 1, idx + 1)], frac);
+            };
+            skyTop = sampleAt(0.08);
+            skyMid = sampleAt(0.32);
+            skyLow = sampleAt(0.58);
+            horizon = sampleAt(0.88);
+        } else {
+            skyTop = [0.28, 0.52, 0.78];
+            skyMid = [0.48, 0.69, 0.88];
+            skyLow = [0.68, 0.82, 0.94];
+            horizon = [0.85, 0.91, 0.97];
+        }
     }
 
-    const hour = skyTimeMode === 'auto'
-        ? new Date().getHours() + new Date().getMinutes() / 60
-        : SKY_TIME_PRESETS[skyTimeMode];
+    const upperLuma = rgbLuma(skyMid);
+    const horizonLuma = rgbLuma(horizon);
+    const brightness = Math.max(0, Math.min(1, (upperLuma * 0.55 + horizonLuma * 0.45 - 0.14) / 0.66));
 
-    if (hour >= 20.5 || hour < 4.75) {
-        return {
-            lit: [0.62, 0.73, 0.88],
-            mid: [0.45, 0.57, 0.75],
-            shadow: [0.24, 0.35, 0.55],
-        };
-    }
-    if (hour < 8.5) {
-        return {
-            lit: [0.97, 0.92, 0.89],
-            mid: [0.88, 0.85, 0.91],
-            shadow: [0.62, 0.72, 0.88],
-        };
-    }
-    if (hour < 16.25) {
-        return {
-            lit: [0.96, 0.975, 0.995],
-            mid: [0.87, 0.93, 0.985],
-            shadow: [0.66, 0.82, 0.97],
-        };
-    }
-    if (hour < 19.0) {
-        return {
-            lit: [0.96, 0.87, 0.83],
-            mid: [0.86, 0.76, 0.83],
-            shadow: [0.56, 0.58, 0.78],
-        };
-    }
-    return {
-        lit: [0.80, 0.80, 0.92],
-        mid: [0.60, 0.65, 0.82],
-        shadow: [0.34, 0.43, 0.65],
-    };
+    // 受光面始终带有背景地平光色温且克制峰值亮度，绝不在暗天顶或晴空下过曝死白
+    const softWhite: RgbTuple = [0.92, 0.94, 0.96];
+    const litBase = mixRgb(skyLow, horizon, 0.62);
+    const lit = mixRgb(litBase, softWhite, 0.22 + 0.34 * brightness);
+    // 中间调与暗部紧密跟随背景中上空色调，使明暗过渡柔和自然
+    const mid = mixRgb(mixRgb(skyMid, skyLow, 0.55), lit, 0.46);
+    const shadow = mixRgb(mixRgb(skyTop, skyMid, 0.62), mid, 0.36);
+
+    return { lit, mid, shadow, skyTop, skyLow };
 }
 
 export const CloudSkyEffect: React.FC<CloudSkyEffectProps> = React.memo(({
     skyTimeMode,
     isDefaultSky,
+    gradientId,
     className,
     style,
 }) => {
     const canvasRef = useRef<HTMLCanvasElement>(null);
-    const paletteRef = useRef(getCloudPalette(skyTimeMode, isDefaultSky));
+    const paletteRef = useRef(getCloudPalette(skyTimeMode, isDefaultSky, gradientId));
 
     useEffect(() => {
-        paletteRef.current = getCloudPalette(skyTimeMode, isDefaultSky);
+        paletteRef.current = getCloudPalette(skyTimeMode, isDefaultSky, gradientId);
         if (!isDefaultSky || skyTimeMode !== 'auto') return;
         const timer = window.setInterval(() => {
-            paletteRef.current = getCloudPalette('auto', true);
+            paletteRef.current = getCloudPalette('auto', true, gradientId);
         }, 60_000);
         return () => window.clearInterval(timer);
-    }, [skyTimeMode, isDefaultSky]);
+    }, [skyTimeMode, isDefaultSky, gradientId]);
 
     useEffect(() => {
         const canvas = canvasRef.current;
@@ -512,6 +600,8 @@ export const CloudSkyEffect: React.FC<CloudSkyEffectProps> = React.memo(({
             litColor: gl.getUniformLocation(program, 'u_litColor'),
             midColor: gl.getUniformLocation(program, 'u_midColor'),
             shadowColor: gl.getUniformLocation(program, 'u_shadowColor'),
+            skyTopColor: gl.getUniformLocation(program, 'u_skyTopColor'),
+            skyLowColor: gl.getUniformLocation(program, 'u_skyLowColor'),
             hasClicks: gl.getUniformLocation(program, 'u_hasClicks'),
             clicks: gl.getUniformLocation(program, 'u_clicks[0]'),
         };
@@ -525,20 +615,71 @@ export const CloudSkyEffect: React.FC<CloudSkyEffectProps> = React.memo(({
         let viewW = window.innerWidth;
         let viewH = window.innerHeight;
 
-        const currentLit: [number, number, number] = [...paletteRef.current.lit];
-        const currentMid: [number, number, number] = [...paletteRef.current.mid];
-        const currentShadow: [number, number, number] = [...paletteRef.current.shadow];
+        const currentLit: RgbTuple = [...paletteRef.current.lit];
+        const currentMid: RgbTuple = [...paletteRef.current.mid];
+        const currentShadow: RgbTuple = [...paletteRef.current.shadow];
+        const currentSkyTop: RgbTuple = [...paletteRef.current.skyTop];
+        const currentSkyLow: RgbTuple = [...paletteRef.current.skyLow];
 
-        // 点击打散冲量队列（最多同时保留 6 个扩散波）
+        // 点击消散队列（支持最多 24 个同时存在的消散区域，近距离自动合并、高并发时平滑加速旧槽位恢复）
         const clicks: ClickImpulse[] = Array.from({ length: MAX_CLICKS }, () => ({
             x: 0,
             y: 0,
             age: 0,
             strength: 0,
+            decaySpeed: 1.0,
             active: false,
         }));
         const clickUniformData = new Float32Array(MAX_CLICKS * 4);
-        let nextClickSlot = 0;
+
+        const computeClickEnv = (age: number, strength: number): number => {
+            if (age <= 0 || age >= CLICK_LIFETIME) return 0;
+            const rise = 1 - Math.exp(-age * 3.8);
+            const t = Math.max(0, Math.min(1, (age - 2.4) / (CLICK_LIFETIME - 2.4)));
+            const recondense = 1 - t * t * (3 - 2 * t);
+            return rise * recondense * recondense * strength;
+        };
+
+        const allocateClickSlot = (uvX: number, uvY: number): ClickImpulse | null => {
+            let freeSlot: ClickImpulse | null = null;
+            let activeCount = 0;
+            let oldestIdx = -1;
+            let oldestAge = -1;
+            let weakestIdx = 0;
+            let weakestEnv = Infinity;
+
+            for (let i = 0; i < MAX_CLICKS; i++) {
+                const c = clicks[i];
+                if (!c.active) {
+                    if (!freeSlot) freeSlot = c;
+                    continue;
+                }
+                // 重复点击同一小块区域时直接平滑续期，不浪费槽位
+                const ddx = c.x - uvX;
+                const ddy = c.y - uvY;
+                if (ddx * ddx + ddy * ddy < 0.0012) {
+                    c.age = Math.min(c.age, 0.35);
+                    c.strength = 1.0;
+                    c.decaySpeed = 1.0;
+                    return null;
+                }
+                activeCount++;
+                if (c.age > 0.65 && c.decaySpeed < 3.5 && c.age > oldestAge) {
+                    oldestAge = c.age;
+                    oldestIdx = i;
+                }
+                const env = computeClickEnv(c.age, c.strength);
+                if (env < weakestEnv) {
+                    weakestEnv = env;
+                    weakestIdx = i;
+                }
+            }
+
+            if (activeCount >= MAX_CLICKS - 6 && oldestIdx >= 0) {
+                clicks[oldestIdx].decaySpeed = 3.5;
+            }
+            return freeSlot ?? clicks[weakestIdx];
+        };
 
         // 仅在真正绘制前同步调整画布尺寸，避免 resize 事件提前清空 WebGL 绘图缓冲区导致窗口缩放闪烁
         let needsResize = true;
@@ -590,13 +731,15 @@ export const CloudSkyEffect: React.FC<CloudSkyEffectProps> = React.memo(({
             const uvY = e.clientY / Math.max(1, viewH);
             if (uvY > 0.65) return; // 仅在上半屏云区触发打散
 
-            const slot = clicks[nextClickSlot];
-            slot.x = uvX;
-            slot.y = uvY;
-            slot.age = 0.01;
-            slot.strength = 1.0;
-            slot.active = true;
-            nextClickSlot = (nextClickSlot + 1) % MAX_CLICKS;
+            const slot = allocateClickSlot(uvX, uvY);
+            if (slot) {
+                slot.x = uvX;
+                slot.y = uvY;
+                slot.age = 0.01;
+                slot.strength = 1.0;
+                slot.decaySpeed = 1.0;
+                slot.active = true;
+            }
         };
 
         const resetPointerDown = () => {
@@ -629,7 +772,9 @@ export const CloudSkyEffect: React.FC<CloudSkyEffectProps> = React.memo(({
                 if (
                     Math.abs(targetPalette.lit[k] - currentLit[k]) > 0.0005 ||
                     Math.abs(targetPalette.mid[k] - currentMid[k]) > 0.0005 ||
-                    Math.abs(targetPalette.shadow[k] - currentShadow[k]) > 0.0005
+                    Math.abs(targetPalette.shadow[k] - currentShadow[k]) > 0.0005 ||
+                    Math.abs(targetPalette.skyTop[k] - currentSkyTop[k]) > 0.0005 ||
+                    Math.abs(targetPalette.skyLow[k] - currentSkyLow[k]) > 0.0005
                 ) {
                     isPaletteTransitioning = true;
                     break;
@@ -658,27 +803,42 @@ export const CloudSkyEffect: React.FC<CloudSkyEffectProps> = React.memo(({
                     currentLit[k] += (targetPalette.lit[k] - currentLit[k]) * colorLerp;
                     currentMid[k] += (targetPalette.mid[k] - currentMid[k]) * colorLerp;
                     currentShadow[k] += (targetPalette.shadow[k] - currentShadow[k]) * colorLerp;
+                    currentSkyTop[k] += (targetPalette.skyTop[k] - currentSkyTop[k]) * colorLerp;
+                    currentSkyLow[k] += (targetPalette.skyLow[k] - currentSkyLow[k]) * colorLerp;
                 }
             }
 
-            hasActiveClicks = false;
+            let activeWriteIdx = 0;
+            let oldestActiveIdx = -1;
+            let oldestActiveAge = -1;
             for (let i = 0; i < MAX_CLICKS; i++) {
                 const c = clicks[i];
-                if (c.active) {
-                    c.age += dt;
-                    if (c.age >= CLICK_LIFETIME) {
-                        c.active = false;
-                        c.strength = 0;
-                    } else {
-                        hasActiveClicks = true;
-                    }
+                if (!c.active) continue;
+                c.age += dt * c.decaySpeed;
+                if (c.age >= CLICK_LIFETIME) {
+                    c.active = false;
+                    c.strength = 0;
+                    c.decaySpeed = 1.0;
+                    continue;
                 }
-                const base = i * 4;
+                if (c.age > 0.65 && c.decaySpeed < 5.2 && c.age > oldestActiveAge) {
+                    oldestActiveAge = c.age;
+                    oldestActiveIdx = i;
+                }
+                const base = activeWriteIdx * 4;
                 clickUniformData[base] = c.x;
                 clickUniformData[base + 1] = c.y;
                 clickUniformData[base + 2] = c.age;
-                clickUniformData[base + 3] = c.active ? c.strength : 0;
+                clickUniformData[base + 3] = c.strength;
+                activeWriteIdx++;
             }
+            if (activeWriteIdx >= MAX_CLICKS - 2 && oldestActiveIdx >= 0) {
+                clicks[oldestActiveIdx].decaySpeed = 5.2;
+            }
+            if (activeWriteIdx < MAX_CLICKS) {
+                clickUniformData[activeWriteIdx * 4 + 3] = 0;
+            }
+            hasActiveClicks = activeWriteIdx > 0;
 
             gl.clear(gl.COLOR_BUFFER_BIT);
             gl.uniform2f(loc.resolution, viewW, viewH);
@@ -686,6 +846,8 @@ export const CloudSkyEffect: React.FC<CloudSkyEffectProps> = React.memo(({
             gl.uniform3fv(loc.litColor, currentLit);
             gl.uniform3fv(loc.midColor, currentMid);
             gl.uniform3fv(loc.shadowColor, currentShadow);
+            gl.uniform3fv(loc.skyTopColor, currentSkyTop);
+            gl.uniform3fv(loc.skyLowColor, currentSkyLow);
             gl.uniform1f(loc.hasClicks, hasActiveClicks ? 1.0 : 0.0);
             if (hasActiveClicks) {
                 gl.uniform4fv(loc.clicks, clickUniformData);

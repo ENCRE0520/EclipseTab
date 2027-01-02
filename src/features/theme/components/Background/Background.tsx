@@ -747,6 +747,7 @@ export const Background: React.FC = React.memo(() => {
                     <CloudSkyEffect
                         skyTimeMode={skyTimeMode}
                         isDefaultSky={isUsingDefaultSky}
+                        gradientId={gradientId}
                         className={styles.layer}
                         style={{
                             opacity: cloudVisible ? 1 : 0,

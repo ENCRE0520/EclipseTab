@@ -36,7 +36,7 @@ export interface Sticker {
     hasCheckbox?: boolean;   // 是否带有复选框 (仅文字贴纸)
     isChecked?: boolean;     // 复选框是否已勾选
     linkCard?: LinkCardMetadata; // 链接卡片元数据（仅文字贴纸）
-    widgetType?: 'clock' | 'dateClock' | 'flipClock' | 'shakeClock' | 'posterClock' | 'analogClock' | 'roundedAnalogClock' | 'calendar' | 'focus' | 'countdown' | 'coin' | 'dice';
+    widgetType?: 'clock' | 'dateClock' | 'flipClock' | 'shakeClock' | 'posterClock' | 'numeralClock' | 'analogClock' | 'roundedAnalogClock' | 'calendar' | 'focus' | 'countdown' | 'coin' | 'dice';
     focus?: {
         mode: 'focus' | 'break';
         duration: number; // seconds

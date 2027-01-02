@@ -10,15 +10,20 @@ interface CloudSeaEffectProps {
 }
 
 interface ClickImpulse {
-    x: number;        // 屏幕归一化 X (0..1)
-    y: number;        // 屏幕归一化 Y (0..1)
-    age: number;      // 已经过秒数
-    strength: number; // 初始拨散力度
+    worldX: number;     // 射线命中的 3D 云体表面世界坐标 X
+    worldY: number;     // 射线命中的 3D 云体表面世界坐标 Y
+    worldZ: number;     // 射线命中的 3D 云体表面世界坐标 Z
+    baseRadius: number; // 点击处的 3D 消散半径（随透视深度自适应）
+    seedX: number;      // 每次点击独立的噪点偏移，避免重复轮廓
+    seedY: number;
+    age: number;        // 已经过秒数
+    strength: number;   // 初始消散力度
+    decaySpeed: number; // 消散恢复速率倍率（连续多点时平滑加速最早槽位恢复）
     active: boolean;
 }
 
-const MAX_CLICKS = 6;
-const CLICK_LIFETIME = 8.5;
+const MAX_CLICKS = 20;
+const CLICK_LIFETIME = 11.0;
 
 // 与 CloudSkyEffect / GlobeTexture 保持一致：点击交互元素或贴纸时不触发拨散云海
 const INTERACTIVE_UI_SELECTORS = [
@@ -76,33 +81,14 @@ const VOLUMETRIC_FRAG_SRC = `
   uniform vec3 u_deepColor;
   uniform vec3 u_hazeColor;
   uniform float u_hasClicks;
-  uniform vec4 u_clicks[6];
+  uniform vec4 u_clickPos[${MAX_CLICKS}];  // (worldX, worldY, worldZ, currentRadius)
+  uniform vec4 u_clickMeta[${MAX_CLICKS}]; // (env, seedX, seedY, 0.0)
 
-  // 纯空间静态 4x4 Bayer 抖动（不含 u_time，零闪烁且消除体积层切感）
-  float bayer4(vec2 p) {
-    float x = mod(floor(p.x), 4.0);
-    float y = mod(floor(p.y), 4.0);
-    if (y < 0.5) {
-      if (x < 0.5) return 0.0 / 16.0;
-      if (x < 1.5) return 8.0 / 16.0;
-      if (x < 2.5) return 2.0 / 16.0;
-      return 10.0 / 16.0;
-    } else if (y < 1.5) {
-      if (x < 0.5) return 12.0 / 16.0;
-      if (x < 1.5) return 4.0 / 16.0;
-      if (x < 2.5) return 14.0 / 16.0;
-      return 6.0 / 16.0;
-    } else if (y < 2.5) {
-      if (x < 0.5) return 3.0 / 16.0;
-      if (x < 1.5) return 11.0 / 16.0;
-      if (x < 2.5) return 1.0 / 16.0;
-      return 9.0 / 16.0;
-    } else {
-      if (x < 0.5) return 15.0 / 16.0;
-      if (x < 1.5) return 7.0 / 16.0;
-      if (x < 2.5) return 13.0 / 16.0;
-      return 5.0 / 16.0;
-    }
+  // 无周期各向同性 2D 静态哈希（彻底消除 Bayer 正交网格与 IGN 斜向网格）
+  float hash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
   }
 
   float remap(float val, float lo1, float hi1, float lo2, float hi2) {
@@ -172,6 +158,42 @@ const VOLUMETRIC_FRAG_SRC = `
       d -= (1.0 - vFine.b) * 0.10 * smoothstep(0.16, 0.90, hFrac);
     }
 
+    // 3D 世界空间局部体积消散：锚定于射线精确命中的云体表面 (worldX, worldY, worldZ)
+    // 使用局部 3D 扁球包络而非无限垂直柱体，点击后景云绝不会误伤前景云
+    if (u_hasClicks > 0.5 && d > 0.002) {
+      float dissolve = 0.0;
+      for (int k = 0; k < ${MAX_CLICKS}; k++) {
+        vec4 cm = u_clickMeta[k]; // (env, seedX, seedY, 0.0)
+        if (cm.x <= 0.001) break;
+        vec4 cp = u_clickPos[k]; // (worldX, worldY, worldZ, currentRadius)
+        vec3 dXYZ = p - cp.xyz;
+        float rad = cp.w;
+        // 水平略舒展、垂直收敛到单团云厚，确保只作用于被点中的那一小块云
+        vec3 scaled = vec3(dXYZ.x * 0.85, dXYZ.y * 1.45, dXYZ.z * 0.85);
+        float dist2 = dot(scaled, scaled);
+        float maxR = rad * 1.95;
+        if (dist2 < maxR * maxR) {
+          // 严格在早退球壳内平滑归零，杜绝任何球面截断边界
+          float outerW = 1.0 - smoothstep(1.15, 1.88, sqrt(dist2) / max(0.01, rad));
+          // 沿云海 3D 湍流做域扭曲 + 多频丝缕侵蚀，使消散边缘自然不规则
+          vec4 wN = texture2D(u_noise, p.xz * 0.065 + vec2(p.y * 0.12 + cm.y, -p.y * 0.08 + cm.z));
+          vec3 warp3 = vec3(
+            clamp((wN.r - 0.5) * 2.2, -0.5, 0.5),
+            clamp((wN.g - 0.5) * 1.6, -0.4, 0.4),
+            clamp((wN.a - 0.5) * 2.2, -0.5, 0.5)
+          );
+          float nd = length(scaled + warp3 * (rad * 0.72)) / max(0.01, rad);
+          vec4 nWisp = texture2D(u_noise, p.xz * 0.19 + vec2(-p.y * 0.21, p.y * 0.17));
+          float ridge = clamp(((wN.b * 0.55 + nWisp.b * 0.45) - 0.5) * 2.4, -0.55, 0.55);
+          float localD = (1.0 - smoothstep(0.06, 1.15, nd + ridge * 0.72)) * outerW * cm.x;
+          dissolve = 1.0 - (1.0 - dissolve) * (1.0 - localD);
+        }
+      }
+      if (dissolve > 0.001) {
+        d = max(0.0, d - dissolve * 0.58) * (1.0 - dissolve * 0.75);
+      }
+    }
+
     return clamp(d * 3.80, 0.0, 1.0);
   }
 
@@ -183,33 +205,11 @@ const VOLUMETRIC_FRAG_SRC = `
     }
     float aspect = u_res.x / max(1.0, u_res.y);
 
-    // 点击拨散云海：柔和推开点击附近的云体并随风复原
-    vec2 pushUv = vec2(0.0);
-    float clickThin = 1.0;
-    if (u_hasClicks > 0.5) {
-      for (int k = 0; k < 6; k++) {
-        vec4 ck = u_clicks[k];
-        if (ck.w > 0.001) {
-          float env = smoothstep(0.0, 0.28, ck.z) * exp(-ck.z * 0.42) * ck.w;
-          vec2 delta = vec2((uv.x - ck.x) * aspect, uv.y - ck.y);
-          float dist2 = dot(delta, delta);
-          float rad = 0.20 + ck.z * 0.024;
-          float mask = exp(-dist2 / (rad * rad)) * env;
-          if (mask > 0.002) {
-            vec2 dir = delta / sqrt(dist2 + 1e-4);
-            pushUv -= vec2(dir.x / aspect, dir.y * 0.65) * mask * 0.055;
-            clickThin *= max(0.32, 1.0 - mask * 0.58);
-          }
-        }
-      }
-    }
-    vec2 sampleUv = uv + pushUv;
-
-    // 高空广角机窗透视：平直远方天际线位于 uv.y = 0.30
+    // 高空广角机窗透视：平直远方天际线位于 uv.y = 0.30（保持射线笔直，零画布变形）
     float fovScale = 0.82;
     vec3 rd = normalize(vec3(
-      (sampleUv.x - 0.5) * 2.0 * aspect * fovScale,
-      (0.30 - sampleUv.y) * 1.04,
+      (uv.x - 0.5) * 2.0 * aspect * fovScale,
+      (0.30 - uv.y) * 1.04,
       1.0
     ));
 
@@ -227,9 +227,9 @@ const VOLUMETRIC_FRAG_SRC = `
       float tEnter = clamp((3.65 - camY) / rd.y, 1.5, maxDist);
       float tExit  = clamp((0.00 - camY) / rd.y, tEnter + 0.1, maxDist);
       float tSpan = tExit - tEnter;
-      float jitter = bayer4(gl_FragCoord.xy) * 0.85;
+      float jitter = hash12(gl_FragCoord.xy) * 0.28;
 
-      const int STEPS = 32;
+      const int STEPS = 44;
       for (int i = 0; i < STEPS; i++) {
         if (trans < 0.015) break;
 
@@ -244,7 +244,7 @@ const VOLUMETRIC_FRAG_SRC = `
         vec3 p = vec3(camX + rd.x * tMid, camY + rd.y * tMid, camZ + rd.z * tMid);
         float dens = sampleCloudDensity(p, 2);
         float farFade = smoothstep(maxDist, 75.0, tMid);
-        dens *= farFade * clickThin;
+        dens *= farFade;
 
         if (dens > 0.005) {
           // 侧上方日光 Beer-Lambert 两步定向散射，刻画明快雪白受光面与柔和冰蓝背光面
@@ -273,8 +273,32 @@ const VOLUMETRIC_FRAG_SRC = `
 
     float outA = 1.0 - trans;
 
-    // 云谷下方清透雾底（承托所有三维积云，云缝柔和明亮不露空）
+    // 云谷下方清透雾底（仅在低矮云谷被点击消散处柔和减薄，不影响高层前景云后方视野）
     float floorA = smoothstep(0.31, 0.56, uv.y) * 0.86;
+    if (u_hasClicks > 0.5 && rd.y < -0.007) {
+      float floorDis = 0.0;
+      for (int k = 0; k < ${MAX_CLICKS}; k++) {
+        vec4 cm = u_clickMeta[k];
+        if (cm.x <= 0.001) break;
+        vec4 cp = u_clickPos[k];
+        float lowWeight = smoothstep(2.6, 0.7, cp.y);
+        if (lowWeight > 0.01) {
+          float tHitPlane = clamp((cp.y - camY) / rd.y, 1.5, 152.0);
+          vec2 fXZ = vec2(camX + rd.x * tHitPlane, camZ + rd.z * tHitPlane);
+          vec2 dXZ = fXZ - cp.xz;
+          float rad = cp.w * 0.88;
+          float dist2 = dot(dXZ, dXZ);
+          if (dist2 < rad * rad * 2.89) {
+            float nd = sqrt(dist2) / max(0.01, rad);
+            float outerW = 1.0 - smoothstep(1.05, 1.65, nd);
+            float nB = clamp((texture2D(u_noise, fXZ * 0.08).r - 0.5) * 2.2, -0.5, 0.5);
+            float localF = (1.0 - smoothstep(0.12, 1.10, nd + nB * 0.55)) * outerW * cm.x * lowWeight;
+            floorDis = 1.0 - (1.0 - floorDis) * (1.0 - localF);
+          }
+        }
+      }
+      floorA *= (1.0 - floorDis * 0.55);
+    }
     vec3 floorCol = mix(u_hazeColor, u_skyAmbColor * 0.36 + u_sunColor * 0.64, smoothstep(0.33, 0.88, uv.y));
     accumCol += trans * floorCol * floorA;
     outA += trans * floorA;
@@ -289,7 +313,7 @@ const VOLUMETRIC_FRAG_SRC = `
   }
 `;
 
-// Pass 2：水平 9-tap 高斯光学柔焦（完全平滑 Bayer 4x4 静态网格并赋予自然浅景深）
+// Pass 2：水平 9-tap 高斯光学柔焦（平滑高频交错梯度抖动并赋予自然浅景深）
 const BLUR_H_FRAG_SRC = `
   #ifdef GL_FRAGMENT_PRECISION_HIGH
   precision highp float;
@@ -357,7 +381,8 @@ const COMPOSITE_FRAG_SRC = `
     float bottomLift = smoothstep(0.76, 1.0, v_screenUv.y) * 0.16;
     rgb = mix(rgb, u_bottomColor * a, bottomLift);
 
-    float grain = (staticGrain(gl_FragCoord.xy) - 0.5) * 0.014;
+    // 仅保留低于 1/255 级别的极微弱防色带抖动，避免非整数 DPR 缩放产生摩尔纹网格
+    float grain = (staticGrain(gl_FragCoord.xy) - 0.5) * 0.003;
 
     if (u_drawSky > 0.5) {
       // 默认天空模式下，在画布内绘制与平直云海地平线（y=0.31）完全对齐的大气垂直渐变，
@@ -392,6 +417,164 @@ function getCachedVolumetricCloudNoiseData(): Uint8Array {
 /** 空闲预热云海 3D Perlin-Worley 噪点纹理，消除首次切换云海时的 150-250ms 同步卡顿 */
 export function prewarmCloudSeaNoise(): void {
     getCachedVolumetricCloudNoiseData();
+}
+
+function smoothstepCpu(edge0: number, edge1: number, x: number): number {
+    const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+    return t * t * (3 - 2 * t);
+}
+
+function sampleNoiseLinearCpu(
+    data: Uint8Array,
+    size: number,
+    u: number,
+    v: number,
+    out: [number, number, number, number],
+): void {
+    const fu = ((u % 1) + 1) % 1;
+    const fv = ((v % 1) + 1) % 1;
+    const gx = fu * size - 0.5;
+    const gy = fv * size - 0.5;
+    const ix = Math.floor(gx);
+    const iy = Math.floor(gy);
+    const x0 = ((ix % size) + size) % size;
+    const y0 = ((iy % size) + size) % size;
+    const x1 = (x0 + 1) % size;
+    const y1 = (y0 + 1) % size;
+    const fx = gx - ix;
+    const fy = gy - iy;
+
+    const i00 = (y0 * size + x0) * 4;
+    const i10 = (y0 * size + x1) * 4;
+    const i01 = (y1 * size + x0) * 4;
+    const i11 = (y1 * size + x1) * 4;
+    const w00 = (1 - fx) * (1 - fy);
+    const w10 = fx * (1 - fy);
+    const w01 = (1 - fx) * fy;
+    const w11 = fx * fy;
+    const inv255 = 1 / 255;
+
+    out[0] = (data[i00] * w00 + data[i10] * w10 + data[i01] * w01 + data[i11] * w11) * inv255;
+    out[1] = (data[i00 + 1] * w00 + data[i10 + 1] * w10 + data[i01 + 1] * w01 + data[i11 + 1] * w11) * inv255;
+    out[2] = (data[i00 + 2] * w00 + data[i10 + 2] * w10 + data[i01 + 2] * w01 + data[i11 + 2] * w11) * inv255;
+    out[3] = (data[i00 + 3] * w00 + data[i10 + 3] * w10 + data[i01 + 3] * w01 + data[i11 + 3] * w11) * inv255;
+}
+
+/**
+ * 在 CPU 端沿点击射线执行与 GPU 一致的 32 步体积光线步进，
+ * 精确求得人眼实际看到的云体表面 3D 坐标 (hitX, hitY, hitZ)，
+ * 避免前景/后景深度误判导致点后景云却消散前景云的问题。
+ */
+function raycastCloudSeaHit(
+    noiseData: Uint8Array,
+    noiseSize: number,
+    camX: number,
+    camY: number,
+    camZ: number,
+    rdx: number,
+    rdy: number,
+    rdz: number,
+    timeBreath: number,
+): { hitX: number; hitY: number; hitZ: number; tHit: number } {
+    const tmp0: [number, number, number, number] = [0, 0, 0, 0];
+    const tmp1: [number, number, number, number] = [0, 0, 0, 0];
+
+    const sample3D = (px: number, py: number, pz: number, out: [number, number, number, number]) => {
+        const yScaled = py * 0.90;
+        const iy = Math.floor(yScaled);
+        let fy = yScaled - iy;
+        fy = fy * fy * (3 - 2 * fy);
+        sampleNoiseLinearCpu(noiseData, noiseSize, px + iy * 0.37, pz + iy * 0.53, tmp0);
+        sampleNoiseLinearCpu(noiseData, noiseSize, px + (iy + 1) * 0.37, pz + (iy + 1) * 0.53, tmp1);
+        out[0] = tmp0[0] + (tmp1[0] - tmp0[0]) * fy;
+        out[1] = tmp0[1] + (tmp1[1] - tmp0[1]) * fy;
+        out[2] = tmp0[2] + (tmp1[2] - tmp0[2]) * fy;
+        out[3] = tmp0[3] + (tmp1[3] - tmp0[3]) * fy;
+    };
+
+    const sWarp: [number, number, number, number] = [0, 0, 0, 0];
+    const sFront: [number, number, number, number] = [0, 0, 0, 0];
+    const sMacro: [number, number, number, number] = [0, 0, 0, 0];
+    const sMid: [number, number, number, number] = [0, 0, 0, 0];
+    const sVol: [number, number, number, number] = [0, 0, 0, 0];
+
+    const sampleDensity = (px: number, py: number, pz: number): number => {
+        if (py <= 0.0 || py >= 3.72) return 0;
+        const sx = px + py * 0.36;
+        const sz = pz + py * 0.18;
+        sampleNoiseLinearCpu(noiseData, noiseSize, sx * 0.012 + 0.13, sz * 0.012 + 0.41, sWarp);
+        const wx = sx + (sWarp[0] - 0.5) * 7.8;
+        const wz = sz + (sWarp[3] - 0.5) * 7.8;
+
+        sampleNoiseLinearCpu(noiseData, noiseSize, wx * 0.0045 + 0.37, wz * 0.0045 + 0.61, sFront);
+        const weatherBias = (sFront[0] - 0.5) * 0.34 + timeBreath;
+
+        sampleNoiseLinearCpu(noiseData, noiseSize, wx * 0.015 + 0.11, wz * 0.015 + 0.27, sMacro);
+        sampleNoiseLinearCpu(noiseData, noiseSize, wx * 0.036 + 0.57, wz * 0.036 + 0.43, sMid);
+
+        const covRaw = sMacro[0] * 0.48 + sMid[1] * 0.52 + 0.05 + weatherBias;
+        const coverage = smoothstepCpu(0.02, 0.74, covRaw);
+        const hSig = sMacro[3] * 0.52 + sMid[1] * 0.56 + weatherBias * 0.45;
+        const clusterH = 0.85 + smoothstepCpu(0.08, 0.86, hSig) * 2.75;
+        const hFrac = py / Math.max(0.40, clusterH);
+
+        const bottomGrad = smoothstepCpu(0.0, 0.12, hFrac);
+        const topGrad = smoothstepCpu(1.03, 0.35, hFrac);
+        const heightGrad = bottomGrad * topGrad;
+        if (coverage * heightGrad < 0.015) return 0;
+
+        sample3D(wx * 0.045, py * 0.22, wz * 0.045, sVol);
+        const lo = 0.12 + 0.24 * hFrac;
+        const baseCloud = Math.max(0, Math.min(1, (sVol[1] - lo) / Math.max(1e-5, 0.84 - lo)));
+        let d = baseCloud * coverage * heightGrad;
+
+        if (d > 0.005) {
+            sample3D(wx * 0.115 + 0.31, py * 0.42, wz * 0.115 + 0.17, sVol);
+            const edgeW = smoothstepCpu(0.0, 0.28, d) * (1.0 - smoothstepCpu(0.32, 0.82, d));
+            d -= (1.0 - sVol[2]) * 0.24 * (0.25 + 0.75 * edgeW) * smoothstepCpu(0.06, 0.82, hFrac);
+        }
+        return Math.max(0, Math.min(1, d * 3.80));
+    };
+
+    const maxDist = 152.0;
+    const tEnter = Math.max(1.5, Math.min(maxDist, (3.65 - camY) / rdy));
+    const tExit = Math.max(tEnter + 0.1, Math.min(maxDist, (0.0 - camY) / rdy));
+    const tSpan = tExit - tEnter;
+
+    let trans = 1.0;
+    let weightedT = 0;
+    let totalWeight = 0;
+    const STEPS = 44;
+    for (let i = 0; i < STEPS; i++) {
+        if (trans < 0.015) break;
+        const u0 = (i + 0.42) / STEPS;
+        const u1 = (i + 1.42) / STEPS;
+        const t0 = tEnter + tSpan * (u0 * 0.72 + u0 * u0 * 0.28);
+        const t1 = tEnter + tSpan * (u1 * 0.72 + u1 * u1 * 0.28);
+        const tMid = 0.5 * (t0 + t1);
+        const dt = Math.max(0.05, t1 - t0);
+
+        const px = camX + rdx * tMid;
+        const py = camY + rdy * tMid;
+        const pz = camZ + rdz * tMid;
+        const dens = sampleDensity(px, py, pz) * smoothstepCpu(maxDist, 75.0, tMid);
+        if (dens > 0.005) {
+            const stepA = 1 - Math.exp(-dens * dt * 1.75);
+            const weight = trans * stepA;
+            weightedT += tMid * weight;
+            totalWeight += weight;
+            trans *= (1 - stepA);
+        }
+    }
+
+    const fallbackT = Math.max(4.0, Math.min(88.0, (1.5 - camY) / rdy));
+    const tHit = totalWeight > 0.06 ? weightedT / totalWeight : fallbackT;
+    return {
+        hitX: camX + rdx * tHit,
+        hitY: Math.max(0.35, Math.min(3.55, camY + rdy * tHit)),
+        hitZ: camZ + rdz * tHit,
+        tHit,
+    };
 }
 
 /** 预烘焙 256x256 无缝 Nubis Perlin-Worley 4 通道体积云纹理 */
@@ -764,7 +947,8 @@ export const CloudSeaEffect: React.FC<CloudSeaEffectProps> = React.memo(({
             deepColor: gl.getUniformLocation(volProg, 'u_deepColor'),
             hazeColor: gl.getUniformLocation(volProg, 'u_hazeColor'),
             hasClicks: gl.getUniformLocation(volProg, 'u_hasClicks'),
-            clicks: gl.getUniformLocation(volProg, 'u_clicks[0]'),
+            clickPos: gl.getUniformLocation(volProg, 'u_clickPos[0]'),
+            clickMeta: gl.getUniformLocation(volProg, 'u_clickMeta[0]'),
         };
 
         const blurHLoc = {
@@ -804,14 +988,70 @@ export const CloudSeaEffect: React.FC<CloudSeaEffectProps> = React.memo(({
         const currentSkyHorizon: RgbTuple = [...paletteRef.current.skyHorizon];
 
         const clicks: ClickImpulse[] = Array.from({ length: MAX_CLICKS }, () => ({
-            x: 0,
-            y: 0,
+            worldX: 0,
+            worldY: 2.0,
+            worldZ: 0,
+            baseRadius: 2.0,
+            seedX: 0,
+            seedY: 0,
             age: 0,
             strength: 0,
+            decaySpeed: 1.0,
             active: false,
         }));
-        const clickUniformData = new Float32Array(MAX_CLICKS * 4);
-        let nextClickSlot = 0;
+        const clickPosData = new Float32Array(MAX_CLICKS * 4);
+        const clickMetaData = new Float32Array(MAX_CLICKS * 4);
+
+        const computeClickEnv = (age: number, strength: number): number => {
+            if (age <= 0 || age >= CLICK_LIFETIME) return 0;
+            const rise = 1 - Math.exp(-age * 4.8);
+            const recondense = age <= 2.0
+                ? 1.0
+                : Math.max(0, 1 - (age - 2.0) / (CLICK_LIFETIME - 2.0));
+            return rise * recondense * recondense * strength;
+        };
+
+        const allocateClickSlot = (worldX: number, worldZ: number, baseRadius: number): ClickImpulse | null => {
+            let freeSlot: ClickImpulse | null = null;
+            let activeCount = 0;
+            let oldestIdx = -1;
+            let oldestAge = -1;
+            let weakestIdx = 0;
+            let weakestEnv = Infinity;
+
+            for (let i = 0; i < MAX_CLICKS; i++) {
+                const c = clicks[i];
+                if (!c.active) {
+                    if (!freeSlot) freeSlot = c;
+                    continue;
+                }
+                // 连续点击同一块云附近时直接平滑合并，避免挤占槽位
+                const ddx = c.worldX - worldX;
+                const ddz = c.worldZ - worldZ;
+                const mergeDist = Math.min(c.baseRadius, baseRadius) * 0.45;
+                if (ddx * ddx + ddz * ddz < mergeDist * mergeDist) {
+                    c.age = Math.min(c.age, 0.35);
+                    c.strength = 1.0;
+                    c.decaySpeed = 1.0;
+                    return null;
+                }
+                activeCount++;
+                if (c.age > 0.65 && c.decaySpeed < 3.8 && c.age > oldestAge) {
+                    oldestAge = c.age;
+                    oldestIdx = i;
+                }
+                const env = computeClickEnv(c.age, c.strength);
+                if (env < weakestEnv) {
+                    weakestEnv = env;
+                    weakestIdx = i;
+                }
+            }
+
+            if (activeCount >= MAX_CLICKS - 6 && oldestIdx >= 0) {
+                clicks[oldestIdx].decaySpeed = 3.8;
+            }
+            return freeSlot ?? clicks[weakestIdx];
+        };
 
         // 仅在真正绘制前同步调整画布与 FBO 尺寸，避免 resize 事件提前清空 WebGL 绘图缓冲区导致窗口缩放闪烁
         let needsResize = true;
@@ -823,8 +1063,10 @@ export const CloudSeaEffect: React.FC<CloudSeaEffectProps> = React.memo(({
             const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
             const w = Math.max(1, Math.round(viewW * dpr));
             const h = Math.max(1, Math.round(viewH * dpr));
-            const nextFboW = Math.max(1, Math.round(viewW * 0.5));
-            const nextFboH = Math.max(1, Math.round(viewH * 0.5));
+            // 提高体积云离屏渲染分辨率（上限 1280x720 兼顾高分屏性能），消除低分辨率双线性放大产生的像素块网格
+            const fboScale = Math.min(0.65, 1280 / Math.max(1, viewW), 720 / Math.max(1, viewH));
+            const nextFboW = Math.max(1, Math.round(viewW * fboScale));
+            const nextFboH = Math.max(1, Math.round(viewH * fboScale));
 
             if (canvas.width !== w || canvas.height !== h) {
                 canvas.width = w;
@@ -860,6 +1102,13 @@ export const CloudSeaEffect: React.FC<CloudSeaEffectProps> = React.memo(({
             downY = e.clientY;
         };
 
+        let rafId: number | null = null;
+        let lastRenderTime = performance.now();
+        let isFirstFrame = true;
+        let simTime = 0;
+        const seedOffsetX = Math.random() * 64;
+        const seedOffsetZ = Math.random() * 64;
+
         const handlePointerUp = (e: PointerEvent) => {
             if (downPointerId !== e.pointerId) return;
             downPointerId = null;
@@ -871,27 +1120,57 @@ export const CloudSeaEffect: React.FC<CloudSeaEffectProps> = React.memo(({
 
             const uvX = e.clientX / Math.max(1, viewW);
             const uvY = e.clientY / Math.max(1, viewH);
-            if (uvY < 0.22) return;
+            if (uvY < 0.28) return;
 
-            const slot = clicks[nextClickSlot];
-            slot.x = uvX;
-            slot.y = uvY;
-            slot.age = 0.01;
-            slot.strength = 1.0;
-            slot.active = true;
-            nextClickSlot = (nextClickSlot + 1) % MAX_CLICKS;
+            // 沿与 GPU 完全一致的相机射线做体积光线步进，精确命中人眼点击的那一块云体表面
+            const aspect = fboW / Math.max(1, fboH);
+            const fovScale = 0.82;
+            const rayUvY = Math.max(uvY, 0.312);
+            const rx = (uvX - 0.5) * 2.0 * aspect * fovScale;
+            const ry = (0.30 - rayUvY) * 1.04;
+            const rz = 1.0;
+            const rLen = Math.hypot(rx, ry, rz);
+            const rdx = rx / rLen;
+            const rdy = ry / rLen;
+            const rdz = rz / rLen;
+
+            const timeBreath =
+                Math.sin(simTime * 0.042 + seedOffsetX) * 0.11 +
+                Math.sin(simTime * 0.019 + seedOffsetZ) * 0.07;
+            const camX = seedOffsetX + Math.sin(simTime * 0.016 + seedOffsetZ) * 16.0;
+            const camY = 5.05;
+            const camZ = seedOffsetZ + simTime * 0.48;
+            const { hitX, hitY, hitZ, tHit } = raycastCloudSeaHit(
+                noiseData,
+                noiseSize,
+                camX,
+                camY,
+                camZ,
+                rdx,
+                rdy,
+                rdz,
+                timeBreath,
+            );
+
+            const baseRadius = Math.max(1.25, Math.min(9.5, tHit * 0.155));
+            const slot = allocateClickSlot(hitX, hitZ, baseRadius);
+            if (slot) {
+                slot.worldX = hitX;
+                slot.worldY = hitY;
+                slot.worldZ = hitZ;
+                slot.baseRadius = baseRadius;
+                slot.seedX = Math.random() * 7.0;
+                slot.seedY = Math.random() * 7.0;
+                slot.age = 0.01;
+                slot.strength = 1.0;
+                slot.decaySpeed = 1.0;
+                slot.active = true;
+            }
         };
 
         const resetPointerDown = () => {
             downPointerId = null;
         };
-
-        let rafId: number | null = null;
-        let lastRenderTime = performance.now();
-        let isFirstFrame = true;
-        let simTime = 0;
-        const seedOffsetX = Math.random() * 64;
-        const seedOffsetZ = Math.random() * 64;
         let isHidden = document.visibilityState === 'hidden';
         let isContextLost = false;
         const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -949,24 +1228,50 @@ export const CloudSeaEffect: React.FC<CloudSeaEffectProps> = React.memo(({
                 }
             }
 
-            hasActiveClicks = false;
+            let activeWriteIdx = 0;
+            let oldestActiveIdx = -1;
+            let oldestActiveAge = -1;
             for (let i = 0; i < MAX_CLICKS; i++) {
                 const c = clicks[i];
-                if (c.active) {
-                    c.age += dt;
-                    if (c.age >= CLICK_LIFETIME) {
-                        c.active = false;
-                        c.strength = 0;
-                    } else {
-                        hasActiveClicks = true;
-                    }
+                if (!c.active) continue;
+                c.age += dt * c.decaySpeed;
+                if (c.age >= CLICK_LIFETIME) {
+                    c.active = false;
+                    c.strength = 0;
+                    c.decaySpeed = 1.0;
+                    continue;
                 }
-                const base = i * 4;
-                clickUniformData[base] = c.x;
-                clickUniformData[base + 1] = c.y;
-                clickUniformData[base + 2] = c.age;
-                clickUniformData[base + 3] = c.active ? c.strength : 0;
+                // 快速轻柔化散（0~0.5s），留白片刻后极缓慢重新凝结，无回弹变形
+                const env = computeClickEnv(c.age, c.strength);
+                if (env <= 0.001) {
+                    c.active = false;
+                    c.strength = 0;
+                    c.decaySpeed = 1.0;
+                    continue;
+                }
+                if (c.age > 0.65 && c.decaySpeed < 5.5 && c.age > oldestActiveAge) {
+                    oldestActiveAge = c.age;
+                    oldestActiveIdx = i;
+                }
+                const curRadius = c.baseRadius * (1 + 0.34 * (1 - Math.exp(-c.age * 0.95)));
+                const base = activeWriteIdx * 4;
+                clickPosData[base] = c.worldX;
+                clickPosData[base + 1] = c.worldY;
+                clickPosData[base + 2] = c.worldZ;
+                clickPosData[base + 3] = curRadius;
+                clickMetaData[base] = env;
+                clickMetaData[base + 1] = c.seedX;
+                clickMetaData[base + 2] = c.seedY;
+                clickMetaData[base + 3] = 0;
+                activeWriteIdx++;
             }
+            if (activeWriteIdx >= MAX_CLICKS - 2 && oldestActiveIdx >= 0) {
+                clicks[oldestActiveIdx].decaySpeed = 5.5;
+            }
+            if (activeWriteIdx < MAX_CLICKS) {
+                clickMetaData[activeWriteIdx * 4] = 0;
+            }
+            hasActiveClicks = activeWriteIdx > 0;
 
             const timeBreath =
                 Math.sin(simTime * 0.042 + seedOffsetX) * 0.11 +
@@ -990,12 +1295,13 @@ export const CloudSeaEffect: React.FC<CloudSeaEffectProps> = React.memo(({
             gl.uniform3fv(volLoc.hazeColor, currentHaze);
             gl.uniform1f(volLoc.hasClicks, hasActiveClicks ? 1.0 : 0.0);
             if (hasActiveClicks) {
-                gl.uniform4fv(volLoc.clicks, clickUniformData);
+                gl.uniform4fv(volLoc.clickPos, clickPosData);
+                gl.uniform4fv(volLoc.clickMeta, clickMetaData);
             }
             gl.drawArrays(gl.TRIANGLES, 0, 6);
 
-            // 柔和光学柔焦步长：抚平 Bayer 静态抖动网格，同时保留自然积云起伏细节
-            const blurSpread = Math.max(0.82, (fboH * 0.0030) / 1.45);
+            // 精确匹配 9-tap 双线性高斯核步长 1.0：保证连续覆盖 [-4, +4] 纹素无采样空隙，杜绝跳格振铃网格
+            const blurSpread = 1.0;
 
             // --- Pass 2: 水平高斯光学柔焦 (FBO A -> FBO B) ---
             gl.bindFramebuffer(gl.FRAMEBUFFER, fboB.fbo);

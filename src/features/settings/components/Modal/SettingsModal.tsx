@@ -15,6 +15,7 @@ import { DateClockWidget } from '@/features/shelf/components/ZenShelf/widgets/Da
 import { FlipClockWidget } from '@/features/shelf/components/ZenShelf/widgets/FlipClockWidget';
 import { ShakeClockWidget } from '@/features/shelf/components/ZenShelf/widgets/ShakeClockWidget';
 import { PosterClockWidget } from '@/features/shelf/components/ZenShelf/widgets/PosterClockWidget';
+import { NumeralClockWidget } from '@/features/shelf/components/ZenShelf/widgets/NumeralClockWidget';
 import { FocusWidget } from '@/features/shelf/components/ZenShelf/widgets/FocusWidget';
 import { CountdownWidget } from '@/features/shelf/components/ZenShelf/widgets/CountdownWidget';
 import { CoinWidget } from '@/features/shelf/components/ZenShelf/widgets/CoinWidget';
@@ -570,7 +571,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
         };
     }, []);
 
-    const handleAddProductivityWidget = (widgetType: 'dateClock' | 'flipClock' | 'shakeClock' | 'posterClock' | 'calendar' | 'focus' | 'countdown' | 'coin' | 'dice') => {
+    const handleAddProductivityWidget = (widgetType: 'dateClock' | 'flipClock' | 'shakeClock' | 'posterClock' | 'numeralClock' | 'calendar' | 'focus' | 'countdown' | 'coin' | 'dice') => {
         const { x, y } = getCenteredWidgetPosition(WIDGET_SIZE);
         addSticker({ type: 'widget', widgetType, content: widgetType, x, y, scale: 1 });
         handleClose();
@@ -1525,6 +1526,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                                             <WidgetPreview size={WIDGET_SIZE} addLabel={t.settings.addPosterClockWidget}
                                                 onAdd={() => handleAddProductivityWidget('posterClock')}>
                                                 {scale => <PosterClockWidget preview scale={scale} />}
+                                            </WidgetPreview>
+                                            <WidgetPreview size={WIDGET_SIZE} addLabel={t.settings.addNumeralClockWidget}
+                                                onAdd={() => handleAddProductivityWidget('numeralClock')}>
+                                                {scale => <NumeralClockWidget preview scale={scale} />}
                                             </WidgetPreview>
                                             <WidgetPreview size={WIDGET_SIZE} addLabel={t.settings.addCoinWidget}
                                                 onAdd={() => handleAddProductivityWidget('coin')}>

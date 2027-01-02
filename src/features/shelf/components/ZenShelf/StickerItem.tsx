@@ -840,7 +840,7 @@ const StickerItemComponent: React.FC<StickerItemProps> = ({
                             </div>
                         )}
                     </div>
-                ) : sticker.type === 'widget' && ['dateClock', 'flipClock', 'shakeClock', 'posterClock', 'calendar', 'focus', 'countdown', 'coin', 'dice'].includes(sticker.widgetType || '') ? (
+                ) : sticker.type === 'widget' && ['dateClock', 'flipClock', 'shakeClock', 'posterClock', 'numeralClock', 'calendar', 'focus', 'countdown', 'coin', 'dice'].includes(sticker.widgetType || '') ? (
                     <div className={[styles.widgetContainer, styles.productivityWidgetContainer, isDragging && styles.dragging, isCreativeMode && styles.creativeHover].filter(Boolean).join(' ')}>
                         <ProductivityWidget sticker={sticker} scale={renderedScale} shakeClockRef={shakeClockRef} />
                         <ResizeHandle onMouseDown={handleResizeStart} />

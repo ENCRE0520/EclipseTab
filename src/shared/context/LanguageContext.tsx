@@ -21,6 +21,8 @@ interface Translations {
         addShakeClockWidget: string;
         posterClockWidget: string;
         addPosterClockWidget: string;
+        numeralClockWidget: string;
+        addNumeralClockWidget: string;
         calendarWidget: string;
         addCalendarWidget: string;
         focusWidget: string;
@@ -252,6 +254,8 @@ const translations: Record<Language, Translations> = {
             addShakeClockWidget: 'Add shake clock',
             posterClockWidget: 'Poster clock',
             addPosterClockWidget: 'Add poster clock',
+            numeralClockWidget: 'Numeral clock',
+            addNumeralClockWidget: 'Add numeral clock',
             calendarWidget: 'Calendar',
             addCalendarWidget: 'Add calendar',
             focusWidget: 'Focus timer',
@@ -481,6 +485,8 @@ const translations: Record<Language, Translations> = {
             addShakeClockWidget: '添加摇摇时钟',
             posterClockWidget: '海报时钟',
             addPosterClockWidget: '添加海报时钟',
+            numeralClockWidget: '大字时钟',
+            addNumeralClockWidget: '添加大字时钟',
             calendarWidget: '日历',
             addCalendarWidget: '添加日期与日历',
             focusWidget: '专注计时',

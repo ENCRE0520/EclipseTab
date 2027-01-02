@@ -6,6 +6,7 @@ import { DateClockWidget } from './DateClockWidget';
 import { FlipClockWidget } from './FlipClockWidget';
 import { ShakeClockWidget, type ShakeClockHandle } from './ShakeClockWidget';
 import { PosterClockWidget } from './PosterClockWidget';
+import { NumeralClockWidget } from './NumeralClockWidget';
 import { FocusWidget } from './FocusWidget';
 import { CountdownWidget } from './CountdownWidget';
 import { CoinWidget } from './CoinWidget';
@@ -19,6 +20,7 @@ export const ProductivityWidget = React.memo(function ProductivityWidget({ stick
     if (sticker.widgetType === 'flipClock') return <FlipClockWidget scale={scale} preview={preview} />;
     if (sticker.widgetType === 'shakeClock') return <ShakeClockWidget ref={shakeClockRef} scale={scale} preview={preview} />;
     if (sticker.widgetType === 'posterClock') return <PosterClockWidget scale={scale} preview={preview} />;
+    if (sticker.widgetType === 'numeralClock') return <NumeralClockWidget scale={scale} preview={preview} />;
     if (sticker.widgetType === 'calendar') return <CalendarWidget scale={scale} preview={preview} />;
     if (sticker.widgetType === 'coin') return <CoinWidget scale={scale} preview={preview} value={sticker.coin}
         onChange={coin => updateSticker(sticker.id, { coin })} />;

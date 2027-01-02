@@ -246,6 +246,98 @@
     transition: fill var(--transition-theme);
 }
 
+/* 大字指针时钟：超粗数字表盘 + 白色时分针 + 橙红秒针（与全站浅色/深色/毛玻璃色系一致） */
+.surface.numeralClock {
+    --numeral-clock-stop-top: var(--gray-900);
+    --numeral-clock-stop-mid: var(--gray-700);
+    --numeral-clock-stop-bottom: #8e8e93;
+    --numeral-clock-hand: var(--white);
+    --numeral-clock-second-hand: #ff4000;
+    --numeral-clock-hub-dot: var(--gray-900);
+    padding: 0;
+    background: transparent;
+}
+
+:global([data-theme='default']) .surface.numeralClock {
+    --numeral-clock-stop-top: rgb(28 28 30 / 88%);
+    --numeral-clock-stop-mid: rgb(58 58 60 / 80%);
+    --numeral-clock-stop-bottom: rgb(118 118 124 / 68%);
+    --numeral-clock-hand: var(--white);
+    --numeral-clock-hub-dot: rgb(28 28 30 / 88%);
+}
+
+:global([data-theme='dark']) .surface.numeralClock {
+    --numeral-clock-stop-top: #525258;
+    --numeral-clock-stop-mid: #787880;
+    --numeral-clock-stop-bottom: #c8c8d0;
+    --numeral-clock-hand: var(--white);
+    --numeral-clock-hub-dot: var(--gray-800);
+}
+
+.numeralClockStage {
+    position: relative;
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+.numeralClockSvg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+
+.numeralClockStopTop {
+    stop-color: var(--numeral-clock-stop-top);
+    transition: stop-color var(--transition-theme);
+}
+
+.numeralClockStopMid {
+    stop-color: var(--numeral-clock-stop-mid);
+    transition: stop-color var(--transition-theme);
+}
+
+.numeralClockStopBottom {
+    stop-color: var(--numeral-clock-stop-bottom);
+    transition: stop-color var(--transition-theme);
+}
+
+.numeralClockHourHand,
+.numeralClockMinuteHand {
+    stroke: var(--numeral-clock-hand);
+    stroke-linecap: round;
+    transition: stroke var(--transition-theme);
+}
+
+.numeralClockHourHand {
+    stroke-width: 10;
+}
+
+.numeralClockMinuteHand {
+    stroke-width: 5.5;
+}
+
+.numeralClockSecondHand {
+    stroke: var(--numeral-clock-second-hand);
+    stroke-width: 2.8;
+    stroke-linecap: round;
+}
+
+.numeralClockHubOuter {
+    fill: var(--numeral-clock-hand);
+    transition: fill var(--transition-theme);
+}
+
+.numeralClockHubAccent {
+    fill: var(--numeral-clock-second-hand);
+}
+
+.numeralClockHubInner {
+    fill: var(--numeral-clock-hub-dot);
+    transition: fill var(--transition-theme);
+}
+
 .surface.flipClock {
     --flip-upper-bg: var(--gray-900);
     --flip-lower-bg: #262629;
